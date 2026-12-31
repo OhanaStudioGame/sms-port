@@ -140,15 +140,18 @@ public class LauncherActivity extends Activity {
             runOnUiThread(() -> { load.setEnabled(true); refresh(); if (message != null) status.setText(message); });
         }, "DiscImport").start();
     }
-    private void showLog() {
-        String message; boolean found = false;
-        File path = new File(getFilesDir(), "game-runtime.log");
+    private String readLog(String name) {
+        File path = new File(getFilesDir(), name);
         try (FileInputStream input = new FileInputStream(path)) {
-            long skip = Math.max(0, path.length() - 60000); input.getChannel().position(skip);
-            byte[] bytes = new byte[60000]; int got = input.read(bytes);
-            found = got > 0;
-            message = got > 0 ? new String(bytes, 0, got, java.nio.charset.StandardCharsets.UTF_8) : "Journal vide.";
-        } catch (Exception absent) { message = "Aucun lancement enregistré."; }
+            input.getChannel().position(Math.max(0, path.length() - 30000));
+            byte[] bytes = new byte[30000]; int got = input.read(bytes);
+            return got > 0 ? new String(bytes, 0, got, java.nio.charset.StandardCharsets.UTF_8) : "";
+        } catch (Exception absent) { return ""; }
+    }
+    private void showLog() {
+        String last = readLog("game-runtime.log"), previous = readLog("game-previous.log");
+        boolean found = last.length() + previous.length() > 0;
+        String message = found ? "=== DERNIER LANCEMENT ===\n" + last + "\n=== LANCEMENT D'AVANT ===\n" + previous : "Aucun lancement enregistré.";
         final String text = "Sunshine " + android.os.Build.MODEL + " Android " + android.os.Build.VERSION.RELEASE + "\n" + message;
         AlertDialog.Builder dialog = new AlertDialog.Builder(this).setTitle("Dernier lancement").setMessage(message).setPositiveButton("Fermer", null);
         if (found) {

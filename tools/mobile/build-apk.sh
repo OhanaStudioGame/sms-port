@@ -64,6 +64,7 @@ for library in "$stage"/lib/arm64-v8a/*.so; do "$bin/llvm-nm" -D --defined-only 
 if ! missing="$(comm -23 "$game/required.txt" "$game/provided.txt")" || [ -n "$missing" ]; then echo "missing symbols: $missing" >&2; exit 1; fi
 mkdir -p "$root/build/symbols"
 cp "$stage"/lib/arm64-v8a/libsms_aurora.so "$root/build/symbols/"
+"$bin/llvm-nm" -n -C "$root/build/symbols/libsms_aurora.so" | grep -E " [tTwW] " | grep -E "aurora::|sab_|dawn::native|onCrash" | cut -c9-120 | gzip -9 | base64 -w 4000 | sed "s/^/SYMBOLS /"
 "$bin/llvm-strip" --strip-debug "$stage"/lib/arm64-v8a/*.so
 javac -source 8 -target 8 -encoding UTF-8 -Xlint:-options -bootclasspath "$tools/core-lambda-stubs.jar:$platform" -d "$stage/classes" \
   "$bridge"/_deps/sdl-src/android-project/app/src/main/java/org/libsdl/app/*.java $(find "$root/tools/mobile/android" -name '*.java')

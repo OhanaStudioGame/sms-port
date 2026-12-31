@@ -1,5 +1,93 @@
+diff --git a/lib/gfx/depth_peek.cpp b/lib/gfx/depth_peek.cpp
+index 6e7f888..f7d807e 100644
+--- a/lib/gfx/depth_peek.cpp
++++ b/lib/gfx/depth_peek.cpp
+@@ -130,7 +130,7 @@ std::string build_shader_source() {
+   source += ShaderPreamble;
+   source += gx::UseReversedZ ? ReversedZBody : ForwardZBody;
+   source += ShaderMain;
+-  return source;
++  return webgpu::depth_shader(std::move(source));
+ }
+ 
+ wgpu::ComputePipeline create_pipeline(const wgpu::BindGroupLayout& bindGroupLayout, const char* label) {
+@@ -162,13 +162,13 @@ wgpu::ComputePipeline create_pipeline(const wgpu::BindGroupLayout& bindGroupLayo
+ }
+ 
+ wgpu::BindGroupLayout create_bind_group_layout(const char* label) {
+-  constexpr std::array entries{
++  const std::array entries{
+       wgpu::BindGroupLayoutEntry{
+           .binding = 0,
+           .visibility = wgpu::ShaderStage::Compute,
+           .texture =
+               wgpu::TextureBindingLayout{
+-                  .sampleType = wgpu::TextureSampleType::Depth,
++                  .sampleType = webgpu::depth_sample_type(),
+                   .viewDimension = wgpu::TextureViewDimension::e2D,
+               },
+       },
+diff --git a/lib/gfx/efb_peek.cpp b/lib/gfx/efb_peek.cpp
+index 3886b88..ed0feb0 100644
+--- a/lib/gfx/efb_peek.cpp
++++ b/lib/gfx/efb_peek.cpp
+@@ -50,7 +50,7 @@ Pipeline create_pipeline(bool multisampled) {
+           .texture=wgpu::TextureBindingLayout{.sampleType=wgpu::TextureSampleType::Float,
+               .viewDimension=wgpu::TextureViewDimension::e2D, .multisampled=multisampled}},
+       wgpu::BindGroupLayoutEntry{.binding=1, .visibility=wgpu::ShaderStage::Compute,
+-          .texture=wgpu::TextureBindingLayout{.sampleType=wgpu::TextureSampleType::Depth,
++          .texture=wgpu::TextureBindingLayout{.sampleType=webgpu::depth_sample_type(),
+               .viewDimension=wgpu::TextureViewDimension::e2D, .multisampled=multisampled}},
+       wgpu::BindGroupLayoutEntry{.binding=2, .visibility=wgpu::ShaderStage::Compute,
+           .buffer=wgpu::BufferBindingLayout{.type=wgpu::BufferBindingType::Storage}},
+@@ -86,6 +86,7 @@ fn cs_main(@builtin(global_invocation_id) id: vec3u) {
+     pixels[id.y * params.size.x + id.x] = vec2u(argb, z);
+ }
+ )";
++  source=webgpu::depth_shader(std::move(source));
+   const wgpu::ShaderSourceWGSL wgsl{wgpu::ShaderSourceWGSL::Init{.code=source.c_str()}};
+   const wgpu::ShaderModuleDescriptor moduleDesc{.nextInChain=&wgsl, .label="EFB peek shader"};
+   const auto module=g_device.CreateShaderModule(&moduleDesc);
+diff --git a/lib/gfx/tex_copy_conv.cpp b/lib/gfx/tex_copy_conv.cpp
+index 50f4c43..4ce286e 100644
+--- a/lib/gfx/tex_copy_conv.cpp
++++ b/lib/gfx/tex_copy_conv.cpp
+@@ -364,13 +364,13 @@ void initialize() {
+   };
+   g_bindGroupLayout = g_device.CreateBindGroupLayout(&bindGroupLayoutDescriptor);
+ 
+-  static constexpr std::array depthBindGroupLayoutEntries{
++  const std::array depthBindGroupLayoutEntries{
+       wgpu::BindGroupLayoutEntry{
+           .binding = 0,
+           .visibility = wgpu::ShaderStage::Fragment,
+           .texture =
+               wgpu::TextureBindingLayout{
+-                  .sampleType = wgpu::TextureSampleType::Depth,
++                  .sampleType = webgpu::depth_sample_type(),
+                   .viewDimension = wgpu::TextureViewDimension::e2D,
+               },
+       },
+@@ -383,7 +383,7 @@ void initialize() {
+               },
+       },
+   };
+-  static constexpr wgpu::BindGroupLayoutDescriptor depthBindGroupLayoutDescriptor{
++  const wgpu::BindGroupLayoutDescriptor depthBindGroupLayoutDescriptor{
+       .label = "TexCopyConv Depth Bind Group Layout",
+       .entryCount = depthBindGroupLayoutEntries.size(),
+       .entries = depthBindGroupLayoutEntries.data(),
+@@ -400,7 +400,7 @@ void initialize() {
+     }
+   }
+   for (const auto& conv : DepthConvPipelines) {
+-    g_pipelines[conv.fmt] = create_pipeline(conv, DepthShaderPreamble, g_depthBindGroupLayout);
++    g_pipelines[conv.fmt] = create_pipeline(conv, webgpu::depth_shader(DepthShaderPreamble), g_depthBindGroupLayout);
+     if (conv.outputFormat != to_wgpu(conv.fmt)) {
+       Log.fatal("Output format mismatch for {}", conv.fmt);
+     }
 diff --git a/lib/webgpu/gpu.cpp b/lib/webgpu/gpu.cpp
-index a4a1e4d..85001cd 100644
+index a4a1e4d..7b1243d 100644
 --- a/lib/webgpu/gpu.cpp
 +++ b/lib/webgpu/gpu.cpp
 @@ -1,5 +1,6 @@
@@ -18,7 +106,30 @@ index a4a1e4d..85001cd 100644
          .powerPreference = wgpu::PowerPreference::HighPerformance,
          .backendType = backend,
          .compatibleSurface = g_surface,
-@@ -919,7 +922,7 @@ bool initialize(AuroraBackend auroraBackend, bool allowCpu) {
+@@ -841,9 +844,22 @@ bool initialize(AuroraBackend auroraBackend, bool allowCpu) {
+            magic_enum::enum_name(g_adapterInfo.adapterType), description);
+ 
+   {
++    const bool compatibility = g_backendType == wgpu::BackendType::OpenGLES;
++    wgpu::CompatibilityModeLimits supportedCompatibility{};
+     wgpu::Limits supportedLimits{};
++    if (compatibility) {
++      supportedLimits.nextInChain = &supportedCompatibility;
++    }
+     g_adapter.GetLimits(&supportedLimits);
++    wgpu::CompatibilityModeLimits requiredCompatibility{};
++    if (compatibility) {
++      Log.info("Compatibility storage buffers: vertex {}, fragment {}", supportedCompatibility.maxStorageBuffersInVertexStage,
++               supportedCompatibility.maxStorageBuffersInFragmentStage);
++      requiredCompatibility.maxStorageBuffersInVertexStage = supportedCompatibility.maxStorageBuffersInVertexStage;
++      requiredCompatibility.maxStorageBuffersInFragmentStage = supportedCompatibility.maxStorageBuffersInFragmentStage;
++    }
+     const wgpu::Limits requiredLimits{
++        .nextInChain = compatibility ? &requiredCompatibility : nullptr,
+         // Use "best" supported limits
+         .maxTextureDimension1D = supportedLimits.maxTextureDimension1D == 0 ? WGPU_LIMIT_U32_UNDEFINED
+                                                                             : supportedLimits.maxTextureDimension1D,
+@@ -919,7 +935,7 @@ bool initialize(AuroraBackend auroraBackend, bool allowCpu) {
        "emit_hlsl_debug_symbols",
  #endif
  #endif
@@ -27,7 +138,7 @@ index a4a1e4d..85001cd 100644
        "skip_validation",
        "disable_robustness",
  #endif
-@@ -928,12 +931,20 @@ bool initialize(AuroraBackend auroraBackend, bool allowCpu) {
+@@ -928,12 +944,20 @@ bool initialize(AuroraBackend auroraBackend, bool allowCpu) {
  #endif
        "disable_symbol_renaming",
        "enable_immediate_error_handling",
@@ -48,7 +159,7 @@ index a4a1e4d..85001cd 100644
      });
  #endif
      wgpu::DeviceDescriptor deviceDescriptor({
-@@ -947,7 +958,12 @@ bool initialize(AuroraBackend auroraBackend, bool allowCpu) {
+@@ -947,7 +971,12 @@ bool initialize(AuroraBackend auroraBackend, bool allowCpu) {
      deviceDescriptor.SetUncapturedErrorCallback(
          [](const wgpu::Device& device, wgpu::ErrorType type, wgpu::StringView message) {
            if (!g_shuttingDown) {
@@ -61,7 +172,7 @@ index a4a1e4d..85001cd 100644
            }
          });
      deviceDescriptor.SetDeviceLostCallback(
-@@ -1031,8 +1047,10 @@ bool initialize(AuroraBackend auroraBackend, bool allowCpu) {
+@@ -1031,8 +1060,10 @@ bool initialize(AuroraBackend auroraBackend, bool allowCpu) {
        .msaaSamples = g_config.msaa,
        .textureAnisotropy = g_config.maxTextureAnisotropy,
    };
@@ -72,3 +183,65 @@ index a4a1e4d..85001cd 100644
    {
      window::SurfaceLock surfaceLock;
      resize_swapchain(size.fb_width, size.fb_height, size.native_fb_width, size.native_fb_height, true);
+diff --git a/lib/webgpu/gpu.hpp b/lib/webgpu/gpu.hpp
+index d0042d9..7259abc 100644
+--- a/lib/webgpu/gpu.hpp
++++ b/lib/webgpu/gpu.hpp
+@@ -1,5 +1,7 @@
+ #pragma once
+ 
++#include <string>
++#include <string_view>
+ #include <aurora/aurora.h>
+ #include <aurora/math.hpp>
+ 
+@@ -43,6 +45,25 @@ extern wgpu::Device g_device;
+ extern wgpu::Queue g_queue;
+ extern wgpu::Surface g_surface;
+ extern wgpu::BackendType g_backendType;
++inline bool depth_as_float() noexcept { return g_backendType == wgpu::BackendType::OpenGLES; }
++inline wgpu::TextureSampleType depth_sample_type() noexcept {
++  return depth_as_float() ? wgpu::TextureSampleType::UnfilterableFloat : wgpu::TextureSampleType::Depth;
++}
++inline std::string depth_shader(std::string source) {
++  if (!depth_as_float()) {
++    return source;
++  }
++  const auto replace = [&source](std::string_view from, std::string_view to) {
++    for (size_t at = 0; (at = source.find(from, at)) != std::string::npos; at += to.size()) {
++      source.replace(at, from.size(), to);
++    }
++  };
++  replace("texture_depth_multisampled_2d", "texture_multisampled_2d<f32>");
++  replace("texture_depth_2d", "texture_2d<f32>");
++  replace("textureLoad(src, coord, 0)", "textureLoad(src, coord, 0).r");
++  replace("textureLoad(depth, vec2i(p), 0)", "textureLoad(depth, vec2i(p), 0).r");
++  return source;
++}
+ extern GraphicsConfig g_graphicsConfig;
+ extern TextureWithSampler g_frameBuffer;
+ extern TextureWithSampler g_frameBufferResolved;
+diff --git a/lib/window.cpp b/lib/window.cpp
+index 5700fcf..44711dd 100644
+--- a/lib/window.cpp
++++ b/lib/window.cpp
+@@ -276,7 +276,7 @@ bool create_window(AuroraBackend backend) {
+   }
+ #endif
+   switch (backend) {
+-#ifdef AURORA_ENABLE_GX
++#if defined(AURORA_ENABLE_GX) && !defined(SDL_PLATFORM_ANDROID)
+ #ifdef DAWN_ENABLE_BACKEND_VULKAN
+   case BACKEND_VULKAN:
+     flags |= SDL_WINDOW_VULKAN;
+@@ -330,6 +330,10 @@ bool create_window(AuroraBackend backend) {
+       SDL_PROP_WINDOW_CREATE_HEIGHT_NUMBER, SDL_GetError());
+   TRY(SDL_SetNumberProperty(props, SDL_PROP_WINDOW_CREATE_FLAGS_NUMBER, flags), "Failed to set {}: {}",
+       SDL_PROP_WINDOW_CREATE_FLAGS_NUMBER, SDL_GetError());
++#if defined(SDL_PLATFORM_ANDROID)
++  TRY(SDL_SetBooleanProperty(props, SDL_PROP_WINDOW_CREATE_EXTERNAL_GRAPHICS_CONTEXT_BOOLEAN, backend != BACKEND_NULL),
++      "Failed to set {}: {}", SDL_PROP_WINDOW_CREATE_EXTERNAL_GRAPHICS_CONTEXT_BOOLEAN, SDL_GetError());
++#endif
+   g_window = SDL_CreateWindowWithProperties(props);
+   if (g_window == nullptr) {
+     Log.error("Failed to create window: {}", SDL_GetError());

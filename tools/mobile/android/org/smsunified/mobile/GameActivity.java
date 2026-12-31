@@ -34,7 +34,7 @@ public class GameActivity extends AuroraActivity {
         }
     };
     @Override public void onCreate(Bundle state) {
-        if (state == null) new java.io.File(getFilesDir(), "game-runtime.log").delete();
+        if (state == null) new java.io.File(getFilesDir(), "game-runtime.log").renameTo(new java.io.File(getFilesDir(), "game-previous.log"));
         if (getIntent().getBooleanExtra("opengles", false)) try {
             android.system.Os.setenv("SMS_AURORA_BACKEND", "opengl", true);
         } catch (android.system.ErrnoException error) { android.util.Log.e("SunshineAurora", "Backend selection failed", error); }
