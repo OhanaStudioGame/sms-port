@@ -29,14 +29,16 @@ fi
 
 cmake -S "$root/aurora-bridge" -B "$bridge" "${common[@]}" -DSMS_AURORA_DEPS="$deps"
 cmake --build "$bridge" --target sms_aurora
-cmake -S "$root" -B "$game" "${common[@]}" -DSMS_ANDROID_APP=ON -DSMS_ARCH=64 -DSMS_WITH_GX=ON -DSMS_GX_BACKEND=aurora \
-  -DSMS_PARTYBOARD_UI=ON -DSMS_BUNDLE_DISC=OFF -DSMS_AURORA_BRIDGE_BUILD="$bridge"
-cmake --build "$game" --target sms
+mkdir -p "$game"
+curl -fsSL --retry 5 -o "$game/release.apk" "https://github.com/zeranemesis/sms-port/releases/download/cubeshelf-v0.4.0-rc.2/Sunshine-Aurora-arm64-v8a.apk"
+echo "793f25d58e56c401733e00228dd1b6d4cc70cc63b1a2fb93da3ab23c5fb2ebdc  $game/release.apk" | sha256sum -c
+unzip -qo "$game/release.apk" 'lib/arm64-v8a/libsms.so' 'assets/*' -d "$game"
 
 stage="$root/build/apk"
 rm -rf "$stage"
-mkdir -p "$stage/classes" "$stage/lib/arm64-v8a" "$stage/assets/partyboard"
-python3 - "$stage/lib/arm64-v8a" "$bin/llvm-readelf" "$game/libsms.so" "$ndk/toolchains/llvm/prebuilt/linux-x86_64/sysroot/usr/lib/aarch64-linux-android/libc++_shared.so" "$bridge" <<'P'
+mkdir -p "$stage/classes" "$stage/lib/arm64-v8a" "$stage/assets"
+cp -r "$game/assets/." "$stage/assets/"
+python3 - "$stage/lib/arm64-v8a" "$bin/llvm-readelf" "$game/lib/arm64-v8a/libsms.so" "$ndk/toolchains/llvm/prebuilt/linux-x86_64/sysroot/usr/lib/aarch64-linux-android/libc++_shared.so" "$bridge" <<'P'
 import pathlib, re, shutil, subprocess, sys
 out, readelf, entry, runtime, bridge = sys.argv[1:]
 system = {'libc.so', 'libm.so', 'libdl.so', 'liblog.so', 'libandroid.so', 'libz.so', 'libEGL.so', 'libGLESv1_CM.so', 'libGLESv2.so',
@@ -57,15 +59,17 @@ while pending:
     pending += re.findall(r'\(NEEDED\).*?\[(.*?)\]', text)
 print(len(done), 'libraries:', ' '.join(sorted(done)))
 P
+for library in "$stage"/lib/arm64-v8a/*.so; do "$bin/llvm-nm" -D --defined-only "$library"; done | awk '{print $NF}' | sed 's/@.*//' | sort -u > "$game/provided.txt"
+"$bin/llvm-nm" -D --undefined-only "$game/lib/arm64-v8a/libsms.so" | awk '{print $NF}' | sed 's/@.*//' | grep -E '^(sab_|SDL_|_ZN.*Rml)' | sort -u > "$game/required.txt"
+if ! missing="$(comm -23 "$game/required.txt" "$game/provided.txt")" || [ -n "$missing" ]; then echo "missing symbols: $missing" >&2; exit 1; fi
 mkdir -p "$root/build/symbols"
-cp "$stage"/lib/arm64-v8a/lib{sms,sms_aurora}.so "$root/build/symbols/"
+cp "$stage"/lib/arm64-v8a/libsms_aurora.so "$root/build/symbols/"
 "$bin/llvm-strip" --strip-debug "$stage"/lib/arm64-v8a/*.so
-find "$root/res/partyboard" -maxdepth 1 -type f ! -iname '*.otf' -exec cp {} "$stage/assets/partyboard/" \;
 javac -source 8 -target 8 -encoding UTF-8 -Xlint:-options -bootclasspath "$tools/core-lambda-stubs.jar:$platform" -d "$stage/classes" \
   "$bridge"/_deps/sdl-src/android-project/app/src/main/java/org/libsdl/app/*.java $(find "$root/tools/mobile/android" -name '*.java')
 "$tools/d8" --min-api 28 --lib "$platform" --output "$stage" $(find "$stage/classes" -name '*.class')
 sed -e 's/package="org.smsunified.aurora"/package="fr.ohana.soleil"/' -e "s/android:versionCode=\"[0-9]*\"/android:versionCode=\"$number\"/" \
-  -e "s/android:versionName=\"[^\"]*\"/android:versionName=\"1.$number\"/" -e 's/android:label="Sunshine Aurora"/android:label="Ohana Soleil"/' \
+  -e "s/android:versionName=\"[^\"]*\"/android:versionName=\"1.$number\"/" -e '/android.hardware.vulkan.level/d' -e 's/android:label="Sunshine Aurora"/android:label="Ohana Soleil"/' \
   "$root/tools/mobile/game-app/AndroidManifest.xml" > "$stage/AndroidManifest.xml"
 "$tools/aapt2" link -o "$stage/base.apk" -I "$platform" --manifest "$stage/AndroidManifest.xml" -A "$stage/assets"
 (cd "$stage" && zip -q -r base.apk lib classes.dex)

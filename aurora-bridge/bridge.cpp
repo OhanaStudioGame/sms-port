@@ -491,6 +491,9 @@ int sab_init(const SabConfig* c) {
 #endif
     cfg.desiredBackend = c ? AuroraBackend(c->backend) : BACKEND_AUTO;
 #ifdef __ANDROID__
+    if (cfg.desiredBackend == BACKEND_OPENGL) cfg.desiredBackend = BACKEND_OPENGLES;
+#endif
+#ifdef __ANDROID__
     const char* allowCpu = std::getenv("SMS_AURORA_ALLOW_CPU_ADAPTER");
     cfg.allowCpuAdapter = allowCpu && !std::strcmp(allowCpu, "1");
 #endif

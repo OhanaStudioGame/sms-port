@@ -34,6 +34,10 @@ public class GameActivity extends AuroraActivity {
         }
     };
     @Override public void onCreate(Bundle state) {
+        if (state == null) new java.io.File(getFilesDir(), "game-runtime.log").delete();
+        if (getIntent().getBooleanExtra("opengles", false)) try {
+            android.system.Os.setenv("SMS_AURORA_BACKEND", "opengl", true);
+        } catch (android.system.ErrnoException error) { android.util.Log.e("SunshineAurora", "Backend selection failed", error); }
         super.onCreate(state);
         controls = TouchControls.install(this);
         Button menu = new Button(this); menuButton = menu; menu.setText("MENU");
@@ -83,7 +87,6 @@ public class GameActivity extends AuroraActivity {
         boolean emulator = Build.HARDWARE.contains("ranchu") || Build.HARDWARE.contains("goldfish");
         java.util.ArrayList<String> arguments = new java.util.ArrayList<>();
         if (emulator) arguments.add("--android-cpu-adapter");
-        if (getIntent().getBooleanExtra("opengles", false)) arguments.add("--android-opengles");
         if (getIntent().getBooleanExtra("capture_frames", false)) arguments.add("--android-capture");
         if (getIntent().getBooleanExtra("stage_diagnostic", false)) {
             arguments.add("--android-stage-tour");

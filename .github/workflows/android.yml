@@ -16,15 +16,13 @@ jobs:
       NDK_VERSION: 29.0.14206865
     steps:
       - uses: actions/checkout@v7
-        with:
-          submodules: true
       - uses: actions/setup-java@v6
         with:
           distribution: temurin
           java-version: '17'
       - run: '"$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "platforms;android-35" "build-tools;35.0.0" "ndk;$NDK_VERSION" > /dev/null'
-      - run: sudo apt-get update -qq && sudo apt-get install -y -qq ninja-build ccache patch
-      - uses: actions/cache@v4
+      - run: sudo apt-get update -qq && sudo apt-get install -y -qq ninja-build ccache
+      - uses: actions/cache@v5
         with:
           path: ~/.cache/ccache
           key: ccache-${{ github.run_id }}
