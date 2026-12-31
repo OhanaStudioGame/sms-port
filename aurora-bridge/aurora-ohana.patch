@@ -1,3 +1,40 @@
+diff --git a/CMakeLists.txt b/CMakeLists.txt
+index 395f358..7560057 100644
+--- a/CMakeLists.txt
++++ b/CMakeLists.txt
+@@ -14,8 +14,8 @@ option(AURORA_ENABLE_RMLUI "Enable HTML/CSS Based UI Library for use in end-user
+ option(AURORA_CACHE_USE_ZSTD "Compress WebGPU cache entries with zstd" ON)
+ 
+ # Dependency versions
+-set(AURORA_DAWN_VERSION "v20260603.191052" CACHE STRING "Dawn prebuilt version tag (https://github.com/encounter/dawn-build/releases)")
+-set(AURORA_DAWN_REF "13abc3bc8ea2d3c2050f9e77a12d012108ceee24" CACHE STRING "Dawn commit ref (https://github.com/google/dawn)")
++set(AURORA_DAWN_VERSION "v20260807.225922" CACHE STRING "Dawn prebuilt version tag (https://github.com/encounter/dawn-build/releases)")
++set(AURORA_DAWN_REF "1155e0ed531126f33a1279afa029349651ca1c93" CACHE STRING "Dawn commit ref (https://github.com/google/dawn)")
+ set(AURORA_SDL3_VERSION "3.4.10" CACHE STRING "SDL3 prebuilt version tag (https://github.com/libsdl-org/SDL/releases)")
+ set(AURORA_SDL3_REF "refs/tags/release-3.4.10" CACHE STRING "SDL3 commit ref (https://github.com/libsdl-org/SDL)")
+ set(AURORA_NOD_VERSION "v2.0.0-alpha.10" CACHE STRING "nod version tag (https://github.com/encounter/nod/releases)")
+diff --git a/cmake/AuroraDawnProvider.cmake b/cmake/AuroraDawnProvider.cmake
+index 7464985..aaf6160 100644
+--- a/cmake/AuroraDawnProvider.cmake
++++ b/cmake/AuroraDawnProvider.cmake
+@@ -134,7 +134,7 @@ if (_aurora_dawn_provider STREQUAL "vendor")
+ 
+     include(FetchContent)
+     FetchContent_Declare(dawn
+-      URL "https://github.com/google/dawn/archive/${AURORA_DAWN_REF}.tar.gz"
++      URL "https://github.com/encounter/dawn/archive/${AURORA_DAWN_REF}.tar.gz"
+       DOWNLOAD_EXTRACT_TIMESTAMP TRUE
+       EXCLUDE_FROM_ALL
+     )
+@@ -183,7 +183,7 @@ elseif (_aurora_dawn_provider STREQUAL "package")
+         " with CMAKE_OSX_ARCHITECTURES='${CMAKE_OSX_ARCHITECTURES}'.")
+     endif ()
+     set(AURORA_DAWN_PACKAGE_URL
+-      "https://github.com/encounter/dawn-build/releases/download/${AURORA_DAWN_VERSION}/dawn-${_dawn_system}-${_dawn_arch}.tar.gz")
++      "https://github.com/encounter/dawn/releases/download/${AURORA_DAWN_VERSION}/dawn-${_dawn_system}-${_dawn_arch}.tar.gz")
+   endif ()
+   message(STATUS "aurora: Fetching prebuilt Dawn package from ${AURORA_DAWN_PACKAGE_URL}")
+ 
 diff --git a/lib/gfx/depth_peek.cpp b/lib/gfx/depth_peek.cpp
 index 6e7f888..f7d807e 100644
 --- a/lib/gfx/depth_peek.cpp
@@ -87,17 +124,18 @@ index 50f4c43..4ce286e 100644
        Log.fatal("Output format mismatch for {}", conv.fmt);
      }
 diff --git a/lib/webgpu/gpu.cpp b/lib/webgpu/gpu.cpp
-index a4a1e4d..7b1243d 100644
+index a4a1e4d..cff0b08 100644
 --- a/lib/webgpu/gpu.cpp
 +++ b/lib/webgpu/gpu.cpp
-@@ -1,5 +1,6 @@
+@@ -1,5 +1,7 @@
  #include "gpu.hpp"
  
 +#include <atomic>
++#include <span>
  #include <algorithm>
  #include <array>
  #include <cmath>
-@@ -797,6 +798,8 @@ bool initialize(AuroraBackend auroraBackend, bool allowCpu) {
+@@ -797,6 +799,8 @@ bool initialize(AuroraBackend auroraBackend, bool allowCpu) {
    }
    {
      const wgpu::RequestAdapterOptions options{
@@ -106,7 +144,7 @@ index a4a1e4d..7b1243d 100644
          .powerPreference = wgpu::PowerPreference::HighPerformance,
          .backendType = backend,
          .compatibleSurface = g_surface,
-@@ -841,9 +844,22 @@ bool initialize(AuroraBackend auroraBackend, bool allowCpu) {
+@@ -841,9 +845,22 @@ bool initialize(AuroraBackend auroraBackend, bool allowCpu) {
             magic_enum::enum_name(g_adapterInfo.adapterType), description);
  
    {
@@ -129,7 +167,29 @@ index a4a1e4d..7b1243d 100644
          // Use "best" supported limits
          .maxTextureDimension1D = supportedLimits.maxTextureDimension1D == 0 ? WGPU_LIMIT_U32_UNDEFINED
                                                                              : supportedLimits.maxTextureDimension1D,
-@@ -919,7 +935,7 @@ bool initialize(AuroraBackend auroraBackend, bool allowCpu) {
+@@ -904,12 +921,15 @@ bool initialize(AuroraBackend auroraBackend, bool allowCpu) {
+       }
+     }
+ #ifdef WEBGPU_DAWN
+-    wgpu::DawnCacheDeviceDescriptor cacheDescriptor({
+-        .isolationKey = nullptr,
+-        .loadDataFunction = load_from_cache,
+-        .storeDataFunction = store_to_cache,
+-        .functionUserdata = nullptr,
+-    });
++    wgpu::DawnCacheDeviceDescriptor cacheDescriptor({.nextInChain = nullptr});
++    cacheDescriptor.SetDawnLoadCacheDataCallback(
++        [](std::span<const std::byte> key, std::span<std::byte> value) noexcept -> size_t {
++          return load_from_cache(key.data(), key.size(), value.data(), value.size(), nullptr);
++        });
++    cacheDescriptor.SetDawnStoreCacheDataCallback(
++        [](std::span<const std::byte> key, std::span<const std::byte> value) noexcept {
++          store_to_cache(key.data(), key.size(), value.data(), value.size(), nullptr);
++        });
+ 
+     constexpr std::array enableToggles{
+     /* clang-format off */
+@@ -919,7 +939,7 @@ bool initialize(AuroraBackend auroraBackend, bool allowCpu) {
        "emit_hlsl_debug_symbols",
  #endif
  #endif
@@ -138,7 +198,7 @@ index a4a1e4d..7b1243d 100644
        "skip_validation",
        "disable_robustness",
  #endif
-@@ -928,12 +944,20 @@ bool initialize(AuroraBackend auroraBackend, bool allowCpu) {
+@@ -928,12 +948,20 @@ bool initialize(AuroraBackend auroraBackend, bool allowCpu) {
  #endif
        "disable_symbol_renaming",
        "enable_immediate_error_handling",
@@ -159,20 +219,20 @@ index a4a1e4d..7b1243d 100644
      });
  #endif
      wgpu::DeviceDescriptor deviceDescriptor({
-@@ -947,7 +971,12 @@ bool initialize(AuroraBackend auroraBackend, bool allowCpu) {
+@@ -947,7 +975,12 @@ bool initialize(AuroraBackend auroraBackend, bool allowCpu) {
      deviceDescriptor.SetUncapturedErrorCallback(
          [](const wgpu::Device& device, wgpu::ErrorType type, wgpu::StringView message) {
            if (!g_shuttingDown) {
 +#ifdef ANDROID
 +            static std::atomic_uint reported{0};
-+            if (reported.fetch_add(1) < 40) Log.error("WebGPU error {}: {}", underlying(type), message);
++            if (reported.fetch_add(1) < 15) Log.error("WebGPU error {}: {}", underlying(type), message);
 +#else
              FATAL("WebGPU error {}: {}", underlying(type), message);
 +#endif
            }
          });
      deviceDescriptor.SetDeviceLostCallback(
-@@ -1031,8 +1060,10 @@ bool initialize(AuroraBackend auroraBackend, bool allowCpu) {
+@@ -1031,8 +1064,10 @@ bool initialize(AuroraBackend auroraBackend, bool allowCpu) {
        .msaaSamples = g_config.msaa,
        .textureAnisotropy = g_config.maxTextureAnisotropy,
    };

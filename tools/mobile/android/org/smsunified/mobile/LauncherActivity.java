@@ -140,8 +140,17 @@ public class LauncherActivity extends Activity {
             runOnUiThread(() -> { load.setEnabled(true); refresh(); if (message != null) status.setText(message); });
         }, "DiscImport").start();
     }
-    private String readLog(String name) {
-        File path = new File(getFilesDir(), name);
+    static void archiveLog(File folder, String engine) {
+        String before = readLog(folder, "engine.txt");
+        if (!before.isEmpty()) new File(folder, "game-runtime.log").renameTo(new File(folder, "game-" + before + ".log"));
+        else new File(folder, "game-runtime.log").delete();
+        try (FileOutputStream output = new FileOutputStream(new File(folder, "engine.txt"))) {
+            output.write(engine.getBytes(java.nio.charset.StandardCharsets.UTF_8));
+        } catch (Exception error) { android.util.Log.e("SunshineAurora", "Log rotation failed", error); }
+    }
+    private String readLog(String name) { return readLog(getFilesDir(), name); }
+    private static String readLog(File folder, String name) {
+        File path = new File(folder, name);
         try (FileInputStream input = new FileInputStream(path)) {
             input.getChannel().position(Math.max(0, path.length() - 30000));
             byte[] bytes = new byte[30000]; int got = input.read(bytes);
@@ -149,9 +158,10 @@ public class LauncherActivity extends Activity {
         } catch (Exception absent) { return ""; }
     }
     private void showLog() {
-        String last = readLog("game-runtime.log"), previous = readLog("game-previous.log");
+        String engine = readLog("engine.txt"), other = engine.equals("opengles") ? "vulkan" : "opengles";
+        String last = readLog("game-runtime.log"), previous = readLog("game-" + other + ".log");
         boolean found = last.length() + previous.length() > 0;
-        String message = found ? "=== DERNIER LANCEMENT ===\n" + last + "\n=== LANCEMENT D'AVANT ===\n" + previous : "Aucun lancement enregistré.";
+        String message = found ? "=== DERNIER LANCEMENT : " + engine + " ===\n" + last + "\n=== DERNIER ESSAI : " + other + " ===\n" + (previous.isEmpty() ? "(aucun)" : previous) : "Aucun lancement enregistré.";
         final String text = "Sunshine " + android.os.Build.MODEL + " Android " + android.os.Build.VERSION.RELEASE + "\n" + message;
         AlertDialog.Builder dialog = new AlertDialog.Builder(this).setTitle("Dernier lancement").setMessage(message).setPositiveButton("Fermer", null);
         if (found) {
