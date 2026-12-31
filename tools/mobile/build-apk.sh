@@ -67,9 +67,16 @@ mkdir -p "$root/build/symbols"
 cp "$stage"/lib/arm64-v8a/libsms_aurora.so "$root/build/symbols/"
 "$bin/llvm-nm" -n -C "$root/build/symbols/libsms_aurora.so" | grep -E " [tTwW] " | grep -E "aurora::|sab_|dawn::native|onCrash" | cut -c9-120 | gzip -9 | base64 -w 4000 | sed "s/^/SYMBOLS /"
 "$bin/llvm-strip" --strip-debug "$stage"/lib/arm64-v8a/*.so
-javac -source 8 -target 8 -encoding UTF-8 -Xlint:-options -bootclasspath "$tools/core-lambda-stubs.jar:$platform" -d "$stage/classes" \
+"$bin/aarch64-linux-android28-clang++" -std=c++17 -O3 -w -fvisibility=hidden -shared -static-libstdc++ -Wl,-z,max-page-size=16384 \
+  -o "$stage/lib/arm64-v8a/libtexpack.so" "$root"/tools/mobile/texpack/{jni,shrink,bc7enc}.cpp
+"$bin/llvm-strip" "$stage/lib/arm64-v8a/libtexpack.so"
+maven=https://repo1.maven.org/maven2
+curl -fsSL --retry 5 -o "$deps/compress.jar" "$maven/org/apache/commons/commons-compress/1.21/commons-compress-1.21.jar"
+curl -fsSL --retry 5 -o "$deps/xz.jar" "$maven/org/tukaani/xz/1.9/xz-1.9.jar"
+sha256sum "$deps/compress.jar" "$deps/xz.jar"
+javac -source 8 -target 8 -encoding UTF-8 -Xlint:-options -classpath "$deps/compress.jar:$deps/xz.jar" -bootclasspath "$tools/core-lambda-stubs.jar:$platform" -d "$stage/classes" \
   "$bridge"/_deps/sdl-src/android-project/app/src/main/java/org/libsdl/app/*.java $(find "$root/tools/mobile/android" -name '*.java')
-"$tools/d8" --min-api 28 --lib "$platform" --output "$stage" $(find "$stage/classes" -name '*.class')
+"$tools/d8" --min-api 28 --lib "$platform" --output "$stage" $(find "$stage/classes" -name '*.class') "$deps/compress.jar" "$deps/xz.jar"
 sed -e 's/package="org.smsunified.aurora"/package="fr.ohana.soleil"/' -e "s/android:versionCode=\"[0-9]*\"/android:versionCode=\"$number\"/" \
   -e "s/android:versionName=\"[^\"]*\"/android:versionName=\"1.$number\"/" -e '/android.hardware.vulkan.level/d' -e 's/android:label="Sunshine Aurora"/android:label="Ohana Soleil"/' \
   "$root/tools/mobile/game-app/AndroidManifest.xml" > "$stage/AndroidManifest.xml"

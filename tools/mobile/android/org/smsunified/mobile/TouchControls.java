@@ -17,9 +17,7 @@ import android.view.WindowInsets;
 /** Game-only overlay. The host must load libsms before installing it. */
 public final class TouchControls extends View implements InputManager.InputDeviceListener {
     private static final int TOUCH = 0, CONTROLLER = 1;
-    private static final int LEFT = 1, RIGHT = 2, DOWN = 4, UP = 8;
-    private static final int Z = 16, R = 32, L = 64;
-    private static final int A = 256, B = 512, X = 1024, Y = 2048, START = 4096;
+    private static final int L = TouchLayout.L;
     private static native void nativeSubmit(int source, int buttons, float lx, float ly,
                                             float cx, float cy, float lt, float rt);
     private static native void nativeClear(int source);
@@ -38,7 +36,10 @@ public final class TouchControls extends View implements InputManager.InputDevic
     private final SparseArray<Finger> fingers = new SparseArray<>();
     private final InputManager input;
     private final float density;
-    private int controllerId = -1, keyButtons, hatButtons;
+    private int controllerId = -1;
+    private PadMap pad;
+    private final boolean[] keys = new boolean[PadMap.KEYS.length], hats = new boolean[4];
+    private boolean menuHeld;
     private float lx, ly, cx, cy, lt, rt;
     private boolean digitalL2, digitalR2;
     private float controlSize = 1f;
@@ -65,6 +66,7 @@ public final class TouchControls extends View implements InputManager.InputDevic
     public void reloadPreferences() {
         releaseInputs();
         layout = new TouchLayout(getContext());
+        pad = new PadMap(getContext());
         updateVisibility();
         try { setAlpha(Math.max(.15f,Math.min(1f,Float.parseFloat(MobileSettings.get(getContext(), "touch_opacity", "70"))/100f))); }
         catch(NumberFormatException ignored) { setAlpha(.7f); }
@@ -173,13 +175,13 @@ public final class TouchControls extends View implements InputManager.InputDevic
     }
     /** Call from GameActivity.onPause before SDL pauses the game thread. */
     public void releaseInputs() {
-        fingers.clear(); controllerId = -1; keyButtons = hatButtons = 0;
+        fingers.clear(); controllerId = -1; clearKeys();
         lx = ly = cx = cy = lt = rt = 0; digitalL2 = digitalR2 = false;
         nativeClear(-1);
         invalidate();
     }
 
-    private static boolean gamepad(InputDevice device) {
+    static boolean gamepad(InputDevice device) {
         if (device == null) return false;
         int sources = device.getSources();
         return (sources & InputDevice.SOURCE_GAMEPAD) == InputDevice.SOURCE_GAMEPAD ||
@@ -202,7 +204,7 @@ public final class TouchControls extends View implements InputManager.InputDevic
         float scale = value < 0 ? -range.getMin() : range.getMax();
         return scale > 0 ? Math.max(-1, Math.min(1, value / scale)) : 0;
     }
-    private static float triggerAxis(MotionEvent event, int axis, int fallback) {
+    static float triggerAxis(MotionEvent event, int axis, int fallback) {
         InputDevice device = event.getDevice();
         if (!hasAxis(device, axis)) axis = fallback;
         if (!hasAxis(device, axis)) return 0;
@@ -210,9 +212,34 @@ public final class TouchControls extends View implements InputManager.InputDevic
         float span = range.getMax() - range.getMin();
         return span > 0 ? Math.max(0, Math.min(1, (event.getAxisValue(axis) - range.getMin()) / span)) : 0;
     }
+    private void clearKeys() {
+        java.util.Arrays.fill(keys, false);
+        java.util.Arrays.fill(hats, false);
+        menuHeld = false;
+    }
     private void publishController() {
-        nativeSubmit(CONTROLLER, keyButtons | hatButtons, lx, ly, cx, cy,
-                     digitalL2 ? 1 : lt, digitalR2 ? 1 : rt);
+        int bits = 0;
+        float left = 0, right = 0;
+        boolean open = false;
+        for (int i = 0; i < keys.length; ++i) {
+            boolean trigger = i == PadMap.L2 || i == PadMap.R2;
+            float level = i == PadMap.L2 ? (digitalL2 ? 1 : lt) : i == PadMap.R2 ? (digitalR2 ? 1 : rt)
+                : keys[i] || i >= PadMap.HAT && i < PadMap.HAT + 4 && hats[i - PadMap.HAT] ? 1 : 0;
+            if (level <= 0) continue;
+            boolean analog = i == PadMap.L2 && !digitalL2 || i == PadMap.R2 && !digitalR2;
+            int action = pad.actions[i];
+            if (action == PadMap.WATER) right = Math.max(right, analog ? level : TouchLayout.LIGHT);
+            else if (action == PadMap.L && analog) left = Math.max(left, level);
+            else if (!trigger || level > .5f) {
+                bits |= PadMap.bits(action);
+                if (action == PadMap.AIM) right = 1;
+                if (action == PadMap.L) left = 1;
+                open |= action == PadMap.MENU;
+            }
+        }
+        if (open && !menuHeld && menu != null) post(menu);
+        menuHeld = open;
+        nativeSubmit(CONTROLLER, bits, lx, ly, cx, cy, left, right);
     }
     /** Delegate Activity.dispatchGenericMotionEvent here before SDL. */
     public boolean handleGenericMotionEvent(MotionEvent event) {
@@ -226,29 +253,15 @@ public final class TouchControls extends View implements InputManager.InputDevic
         lt = triggerAxis(event, MotionEvent.AXIS_LTRIGGER, MotionEvent.AXIS_BRAKE);
         rt = triggerAxis(event, MotionEvent.AXIS_RTRIGGER, MotionEvent.AXIS_GAS);
         float hx = event.getAxisValue(MotionEvent.AXIS_HAT_X), hy = event.getAxisValue(MotionEvent.AXIS_HAT_Y);
-        hatButtons = (hx < -.5f ? LEFT : hx > .5f ? RIGHT : 0) | (hy < -.5f ? UP : hy > .5f ? DOWN : 0);
+        hats[0] = hy < -.5f; hats[1] = hy > .5f; hats[2] = hx < -.5f; hats[3] = hx > .5f;
         publishController(); return true;
     }
     /** Delegate Activity.dispatchKeyEvent here before SDL. */
     public boolean handleKeyEvent(KeyEvent event) {
         InputDevice device = event.getDevice();
         if (!gamepad(device)) return false;
-        int bit;
-        switch (event.getKeyCode()) {
-            case KeyEvent.KEYCODE_BUTTON_A: bit = A; break;
-            case KeyEvent.KEYCODE_BUTTON_B: bit = B; break;
-            case KeyEvent.KEYCODE_BUTTON_X: bit = X; break;
-            case KeyEvent.KEYCODE_BUTTON_Y: bit = Y; break;
-            case KeyEvent.KEYCODE_BUTTON_L1: bit = L; break;
-            case KeyEvent.KEYCODE_BUTTON_R1: bit = Z; break;
-            case KeyEvent.KEYCODE_BUTTON_START: case KeyEvent.KEYCODE_BUTTON_SELECT: bit = START; break;
-            case KeyEvent.KEYCODE_DPAD_UP: bit = UP; break;
-            case KeyEvent.KEYCODE_DPAD_DOWN: bit = DOWN; break;
-            case KeyEvent.KEYCODE_DPAD_LEFT: bit = LEFT; break;
-            case KeyEvent.KEYCODE_DPAD_RIGHT: bit = RIGHT; break;
-            case KeyEvent.KEYCODE_BUTTON_L2: case KeyEvent.KEYCODE_BUTTON_R2: bit = 0; break;
-            default: return false;
-        }
+        int button = PadMap.index(event.getKeyCode());
+        if (button < 0) return false;
         if (!selectDevice(event.getDeviceId())) return true;
         boolean down = event.getAction() == KeyEvent.ACTION_DOWN && !event.isCanceled();
         if (event.getKeyCode() == KeyEvent.KEYCODE_BUTTON_L2) {
@@ -257,8 +270,7 @@ public final class TouchControls extends View implements InputManager.InputDevic
             if (!hasAxis(device, MotionEvent.AXIS_LTRIGGER) && !hasAxis(device, MotionEvent.AXIS_BRAKE)) digitalL2 = down;
         } else if (event.getKeyCode() == KeyEvent.KEYCODE_BUTTON_R2) {
             if (!hasAxis(device, MotionEvent.AXIS_RTRIGGER) && !hasAxis(device, MotionEvent.AXIS_GAS)) digitalR2 = down;
-        } else if (down) keyButtons |= bit;
-        else keyButtons &= ~bit;
+        } else keys[button] = down;
         publishController(); return true;
     }
     @Override public boolean onGenericMotionEvent(MotionEvent event) {
@@ -275,7 +287,7 @@ public final class TouchControls extends View implements InputManager.InputDevic
     @Override public void onInputDeviceRemoved(int id) {
         updateVisibility();
         if (controllerId != id) return;
-        controllerId = -1; keyButtons = hatButtons = 0;
+        controllerId = -1; clearKeys();
         lx = ly = cx = cy = lt = rt = 0; digitalL2 = digitalR2 = false;
         nativeClear(CONTROLLER);
     }

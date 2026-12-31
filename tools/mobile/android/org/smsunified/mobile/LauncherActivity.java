@@ -32,15 +32,20 @@ import java.io.InputStream;
 import java.util.function.Supplier;
 
 public class LauncherActivity extends Activity {
-    private static final int IMPORT_DISC = 1, PICK_BACKGROUND = 2;
+    private static final int IMPORT_DISC = 1, PICK_BACKGROUND = 2, PICK_PACK = 3, PICK_FOLDER = 4, SAVE_COPY = 5, LOAD_COPY = 6;
+    private static final String PACK_PAGE = "https://github.com/qashto/Super_Mario_Sunshine_UHD_Texture_Pack/releases";
     private static boolean importing;
     private static String progress = "", problem = "";
     private static LauncherActivity current;
+    private static boolean packing;
+    private static String packState = "";
+    private static int packSize = -1;
 
     private Look look;
     private boolean settings;
     private ImageView scene;
     private Bitmap wallpaper;
+    private Tile textures;
     private TextView play, discMark, discState, discAction, message;
 
     private final class Tile {
@@ -70,6 +75,11 @@ public class LauncherActivity extends Activity {
         settings = state != null && state.getBoolean("settings");
         installMenuResources();
         installPipelineSeed();
+        if (!packing) new Thread(() -> {
+            TexturePack.clean(getFilesDir());
+            packSize = TexturePack.count(getFilesDir());
+            update();
+        }).start();
         if (!importing) new File(getExternalFilesDir(null), "game.importing").delete();
         build();
         loadWallpaper();
@@ -160,6 +170,7 @@ public class LauncherActivity extends Activity {
         root.addView(scroll, new FrameLayout.LayoutParams(-1, -1));
         root.setSystemUiVisibility(View.SYSTEM_UI_FLAG_LAYOUT_STABLE | View.SYSTEM_UI_FLAG_LAYOUT_FULLSCREEN
             | View.SYSTEM_UI_FLAG_LAYOUT_HIDE_NAVIGATION);
+        root.setKeepScreenOn(importing || packing);
         setContentView(root);
     }
 
@@ -206,15 +217,22 @@ public class LauncherActivity extends Activity {
     }
 
     private void refresh() {
-        if (settings || play == null) return;
+        getWindow().getDecorView().setKeepScreenOn(importing || packing);
+        if (settings) {
+            if (textures != null) textures.value.setText(textures.read.get());
+            return;
+        }
+        if (play == null) return;
         boolean ready = hasGame() && !importing;
         discMark.setText(ready ? "\u2713" : "1");
         android.graphics.drawable.GradientDrawable circle = Look.shape(ready ? Look.MINT : Look.SUN, look.dp(19));
         discMark.setBackground(circle);
         discState.setText(importing ? progress : ready ? "Prêt à jouer" : "Choisis ton jeu au format ISO ou GCM");
         discAction.setText(importing ? "" : ready ? "Changer" : "Choisir");
-        play.setEnabled(ready);
-        play.setAlpha(ready ? 1 : .55f);
+        play.setEnabled(ready && !packing);
+        play.setAlpha(ready && !packing ? 1 : .55f);
+        play.setText(packing ? "TEXTURES : " + packState : "JOUER");
+        play.setTextSize(packing ? 17 : 25);
         message.setText(problem);
         message.setVisibility(problem.isEmpty() ? View.GONE : View.VISIBLE);
     }
@@ -253,13 +271,17 @@ public class LauncherActivity extends Activity {
             wallpaper = null;
             showWallpaper();
         });
-        Tile menu = new Tile("Menu du jeu", () -> "Sauvegardes, son et mods", () -> {
+        textures = new Tile("Textures HD", this::packText, this::choosePack);
+        Tile controller = new Tile("Manette", () -> "Choisir l'action de chaque bouton", () -> startActivity(new Intent(this, PadActivity.class)));
+        Tile keep = new Tile("Copier ma sauvegarde", () -> "Dans un fichier à garder", this::saveCopy);
+        Tile bring = new Tile("Remettre une sauvegarde", () -> "Depuis une copie", this::chooseCopy);
+        Tile menu = new Tile("Menu du jeu", () -> "Son, mods et plus", () -> {
             if (hasGame()) launch(true);
             else new AlertDialog.Builder(this).setMessage("Choisis d'abord ton disque PAL.").setPositiveButton("Fermer", null).show();
         });
         Tile log = new Tile("Journal", () -> "Voir, copier ou partager", this::showLog);
-        Tile[][] pairs = {{engine, format}, {picture, rate}, {counters, smooth}, {horizontal, vertical},
-            {editor, touch}, {background, restore}, {menu, log}};
+        Tile[][] pairs = {{textures, picture}, {keep, bring}, {controller, editor}, {touch, format}, {engine, rate},
+            {counters, smooth}, {horizontal, vertical}, {background, restore}, {menu, log}};
         for (Tile[] pair : pairs) {
             if (!wide) {
                 for (Tile tile : pair) panel.addView(tile.view, look.row(10));
@@ -340,6 +362,10 @@ public class LauncherActivity extends Activity {
         if (result != RESULT_OK || selection == null || selection.getData() == null) return;
         if (request == IMPORT_DISC) importDisc(selection.getData());
         else if (request == PICK_BACKGROUND) importBackground(selection.getData());
+        else if (request == PICK_PACK) importPack(selection.getData(), false);
+        else if (request == PICK_FOLDER) importPack(selection.getData(), true);
+        else if (request == SAVE_COPY) writeCopy(selection.getData());
+        else if (request == LOAD_COPY) readCopy(selection.getData());
     }
 
     private static void update() {
@@ -402,6 +428,225 @@ public class LauncherActivity extends Activity {
             importing = false;
             update();
         }, "DiscImport").start();
+    }
+
+    private void tell(String title, String text) {
+        new AlertDialog.Builder(this).setTitle(title).setMessage(text).setPositiveButton("D'accord", null).show();
+    }
+
+    private boolean gameRunning() {
+        java.util.List<android.app.ActivityManager.RunningAppProcessInfo> list =
+            ((android.app.ActivityManager) getSystemService(ACTIVITY_SERVICE)).getRunningAppProcesses();
+        if (list != null) for (android.app.ActivityManager.RunningAppProcessInfo process : list)
+            if (process.processName.endsWith(":game")) return true;
+        return false;
+    }
+
+    private boolean stopIfRunning() {
+        if (!gameRunning()) return false;
+        tell("Le jeu est encore ouvert", "Sauvegarde ta partie, quitte le jeu depuis son menu, puis réessaie.");
+        return true;
+    }
+
+    private void saveCopy() {
+        if (SaveFiles.count(getFilesDir()) == 0) {
+            tell("Aucune sauvegarde", "Joue et sauvegarde une première fois dans le jeu.");
+            return;
+        }
+        String day = new java.text.SimpleDateFormat("yyyy-MM-dd", java.util.Locale.ROOT).format(new java.util.Date());
+        startActivityForResult(new Intent(Intent.ACTION_CREATE_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE).setType("application/zip")
+            .putExtra(Intent.EXTRA_TITLE, "sunshine-sauvegarde-" + day + ".zip"), SAVE_COPY);
+    }
+
+    private void writeCopy(Uri uri) {
+        try (java.io.OutputStream output = getContentResolver().openOutputStream(uri, "wt")) {
+            if (output == null) throw new IOException("open");
+            SaveFiles.export(getFilesDir(), output);
+            tell("Sauvegarde copiée", "Garde bien ce fichier. Tu pourras la remettre avec « Remettre une sauvegarde ».");
+        } catch (Exception error) {
+            android.util.Log.e("SunshineSaves", "Export failed", error);
+            tell("La copie a échoué", "Essaie dans un autre dossier.");
+        }
+    }
+
+    private void chooseCopy() {
+        if (stopIfRunning()) return;
+        AlertDialog.Builder dialog = new AlertDialog.Builder(this).setTitle("Remettre une sauvegarde")
+            .setMessage("Ta partie actuelle sera remplacée. Je la garde de côté, au cas où.")
+            .setPositiveButton("Choisir le fichier", (view, which) -> pick("*/*", LOAD_COPY)).setNegativeButton("Annuler", null);
+        if (SaveFiles.undoable(getFilesDir())) dialog.setNeutralButton("Reprendre celle d'avant", (view, which) -> {
+            if (stopIfRunning()) return;
+            try {
+                SaveFiles.undo(getFilesDir());
+                tell("C'est fait", "La sauvegarde d'avant est de retour.");
+            } catch (IOException error) {
+                android.util.Log.e("SunshineSaves", "Undo failed", error);
+                tell("Ça n'a pas marché", "Ta partie actuelle n'a pas changé.");
+            }
+        });
+        dialog.show();
+    }
+
+    private void readCopy(Uri uri) {
+        if (stopIfRunning()) return;
+        try (InputStream input = getContentResolver().openInputStream(uri)) {
+            if (input == null) throw new IOException("open");
+            SaveFiles.restore(getFilesDir(), input);
+            tell("Sauvegarde remise", "Tu peux jouer.");
+        } catch (SaveFiles.NotSaveException error) {
+            tell("Ce n'est pas une copie de sauvegarde", "Choisis un fichier créé avec « Copier ma sauvegarde ». Ta partie actuelle n'a pas changé.");
+        } catch (Exception error) {
+            android.util.Log.e("SunshineSaves", "Restore failed", error);
+            tell("Je n'arrive pas à lire ce fichier", "Ta partie actuelle n'a pas changé.");
+        }
+    }
+
+    private boolean packOn() {
+        String value = MobileSettings.get(this, "texture_packs", "on");
+        return !value.equals("off") && !value.equals("0");
+    }
+
+    private String packText() {
+        if (packing) return "Import : " + packState;
+        if (packSize < 0) return "\u2026";
+        if (packSize == 0) return "Aucun pack";
+        return (packOn() ? "Activées" : "Désactivées") + " (" + packSize + ")";
+    }
+
+    private void choosePack() {
+        if (packing || packSize < 0) return;
+        java.util.List<String> names = new java.util.ArrayList<>(java.util.Arrays.asList("Où trouver un pack ?", "Importer un fichier (.7z ou .zip)", "Importer un dossier"));
+        if (packSize > 0) {
+            names.add(packOn() ? "Désactiver" : "Activer");
+            names.add("Supprimer le pack");
+        }
+        new AlertDialog.Builder(this).setTitle("Textures HD").setItems(names.toArray(new String[0]), (dialog, choice) -> {
+            if (choice == 0) explainPack();
+            else if (choice == 1) { if (!stopIfRunning()) pick("*/*", PICK_PACK); }
+            else if (choice == 2) { if (!stopIfRunning()) startActivityForResult(new Intent(Intent.ACTION_OPEN_DOCUMENT_TREE), PICK_FOLDER); }
+            else if (choice == 3) {
+                try { MobileSettings.put(this, "texture_packs", packOn() ? "off" : "on"); }
+                catch (IOException error) { android.util.Log.e("SunshineSettings", "Save failed", error); }
+                refresh();
+            } else removePack();
+        }).setNegativeButton("Annuler", null).show();
+    }
+
+    private void explainPack() {
+        new AlertDialog.Builder(this).setTitle("Pack HD de qashto et razius")
+            .setMessage("1. Ouvre la page et télécharge GMS.7z (environ 1 Go).\n\n2. Reviens ici et choisis « Importer un fichier ».\n\n"
+                + "L'import prend plusieurs minutes. Les textures géantes sont réduites pour ton téléphone. Garde l'appli ouverte et environ 2 Go libres en plus du fichier.")
+            .setPositiveButton("Ouvrir la page", (dialog, which) -> {
+                try { startActivity(new Intent(Intent.ACTION_VIEW, Uri.parse(PACK_PAGE))); }
+                catch (android.content.ActivityNotFoundException none) { tell("Aucun navigateur", PACK_PAGE); }
+            }).setNegativeButton("Fermer", null).show();
+    }
+
+    private void removePack() {
+        if (stopIfRunning()) return;
+        packSize = -1;
+        refresh();
+        new Thread(() -> {
+            TexturePack.remove(getFilesDir());
+            packSize = TexturePack.count(getFilesDir());
+            update();
+        }).start();
+    }
+
+    private static void walk(android.content.ContentResolver resolver, Uri tree, String folder, java.util.List<String[]> files) {
+        Uri children = android.provider.DocumentsContract.buildChildDocumentsUriUsingTree(tree, folder);
+        java.util.List<String> folders = new java.util.ArrayList<>();
+        try (android.database.Cursor cursor = resolver.query(children, new String[] {"document_id", "_display_name", "mime_type"}, null, null, null)) {
+            while (cursor != null && cursor.moveToNext()) {
+                if ("vnd.android.document/directory".equals(cursor.getString(2))) folders.add(cursor.getString(0));
+                else if (TexturePack.clean(cursor.getString(1)) != null) files.add(new String[] {cursor.getString(0), cursor.getString(1)});
+            }
+        }
+        for (String next : folders) walk(resolver, tree, next, files);
+    }
+
+    private static java.nio.channels.FileChannel seekable(android.content.Context context, android.os.ParcelFileDescriptor descriptor, Uri uri, File temporary) throws IOException {
+        java.nio.channels.FileChannel channel = new FileInputStream(descriptor.getFileDescriptor()).getChannel();
+        try {
+            if (channel.size() > 0) {
+                channel.position(0);
+                return channel;
+            }
+        } catch (IOException pipe) { android.util.Log.i("SunshineTextures", "Copying a stream"); }
+        try (InputStream input = context.getContentResolver().openInputStream(uri); FileOutputStream output = new FileOutputStream(temporary)) {
+            if (input == null) throw new IOException("open");
+            TexturePack.copy(input, output);
+        }
+        return new FileInputStream(temporary).getChannel();
+    }
+
+    private void importPack(Uri uri, boolean folder) {
+        if (packing) return;
+        packing = true;
+        packState = "préparation\u2026";
+        refresh();
+        final android.content.Context context = getApplicationContext();
+        final File files = getFilesDir();
+        new Thread(() -> {
+            String title = "Textures HD prêtes", text;
+            File temporary = new File(files, "pack.tmp");
+            try {
+                long[] last = {0};
+                TexturePack pack = new TexturePack(files, (count, percent) -> {
+                    packState = percent + " % (" + count + ")";
+                    long now = android.os.SystemClock.uptimeMillis();
+                    synchronized (last) {
+                        if (now - last[0] < 250) return;
+                        last[0] = now;
+                    }
+                    update();
+                }, TexturePack.nativeShrinker());
+                int count;
+                if (folder) count = pack.installFolder(target -> {
+                    java.util.List<String[]> list = new java.util.ArrayList<>();
+                    walk(context.getContentResolver(), uri, android.provider.DocumentsContract.getTreeDocumentId(uri), list);
+                    for (int i = 0; i < list.size(); ++i) {
+                        Uri document = android.provider.DocumentsContract.buildDocumentUriUsingTree(uri, list.get(i)[0]);
+                        target.add(list.get(i)[1], output -> {
+                            try (InputStream input = context.getContentResolver().openInputStream(document)) {
+                                if (input == null) throw new IOException("open");
+                                TexturePack.copy(input, output);
+                            }
+                        });
+                        target.percent(i + 1, list.size());
+                    }
+                });
+                else try (android.os.ParcelFileDescriptor descriptor = context.getContentResolver().openFileDescriptor(uri, "r")) {
+                    if (descriptor == null) throw new IOException("open");
+                    try (java.nio.channels.FileChannel channel = seekable(context, descriptor, uri, temporary)) { count = pack.installArchive(channel); }
+                }
+                MobileSettings.put(context, "texture_packs", "on");
+                text = count + " textures importées. Elles apparaissent petit à petit pendant le jeu.";
+            } catch (TexturePack.NoSpaceException error) {
+                title = "Pas assez de place";
+                text = "Libère environ 2 Go sur ton téléphone, puis réessaie.";
+            } catch (TexturePack.EmptyException error) {
+                title = "Aucune texture trouvée";
+                text = "Ce pack ne contient pas de textures au format Dolphin (fichiers tex1_\u2026 en .dds ou .png).";
+            } catch (Archive.NotZipException error) {
+                title = "Fichier non reconnu";
+                text = "Choisis un pack en .7z ou .zip. Pour un autre format, extrais-le d'abord, puis choisis « Importer un dossier ».";
+            } catch (Throwable error) {
+                android.util.Log.e("SunshineTextures", "Import failed", error);
+                title = "L'import a échoué";
+                text = error instanceof OutOfMemoryError ? "Il manque de la mémoire. Extrais le fichier avec une appli comme ZArchiver, puis choisis « Importer un dossier »."
+                    : "Le fichier est peut-être incomplet : télécharge-le à nouveau.\n\nDétail : " + error;
+            }
+            temporary.delete();
+            packing = false;
+            packSize = TexturePack.count(files);
+            final String heading = title, message = text;
+            LauncherActivity activity = current;
+            if (activity != null) activity.runOnUiThread(() -> {
+                activity.refresh();
+                if (!activity.isFinishing() && !activity.isDestroyed()) activity.tell(heading, message);
+            });
+        }, "PackImport").start();
     }
 
     private void importBackground(Uri uri) {
