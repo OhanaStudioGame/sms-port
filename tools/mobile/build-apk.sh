@@ -73,7 +73,8 @@ javac -source 8 -target 8 -encoding UTF-8 -Xlint:-options -bootclasspath "$tools
 sed -e 's/package="org.smsunified.aurora"/package="fr.ohana.soleil"/' -e "s/android:versionCode=\"[0-9]*\"/android:versionCode=\"$number\"/" \
   -e "s/android:versionName=\"[^\"]*\"/android:versionName=\"1.$number\"/" -e '/android.hardware.vulkan.level/d' -e 's/android:label="Sunshine Aurora"/android:label="Ohana Soleil"/' \
   "$root/tools/mobile/game-app/AndroidManifest.xml" > "$stage/AndroidManifest.xml"
-"$tools/aapt2" link -o "$stage/base.apk" -I "$platform" --manifest "$stage/AndroidManifest.xml" -A "$stage/assets"
+"$tools/aapt2" compile --dir "$root/tools/mobile/res" -o "$stage/res.zip"
+"$tools/aapt2" link -o "$stage/base.apk" -I "$platform" --manifest "$stage/AndroidManifest.xml" -A "$stage/assets" "$stage/res.zip"
 (cd "$stage" && zip -q -r base.apk lib classes.dex)
 "$tools/zipalign" -f -P 16 4 "$stage/base.apk" "$stage/aligned.apk"
 "$tools/apksigner" sign --ks "$root/tools/mobile/debug.keystore" --ks-pass pass:android --out "$root/build/ohana-soleil.apk" "$stage/aligned.apk"

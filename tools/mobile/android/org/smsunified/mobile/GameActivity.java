@@ -21,7 +21,7 @@ public class GameActivity extends AuroraActivity {
     private final Runnable menuPoll = new Runnable() {
         @Override public void run() {
             boolean visible = nativeMenuVisible();
-            if (menuButton != null) menuButton.setVisibility(visible ? View.INVISIBLE : View.VISIBLE);
+            if (menuButton != null) menuButton.setVisibility(visible || controls != null && controls.getVisibility() == View.VISIBLE ? View.INVISIBLE : View.VISIBLE);
             if (controls != null) {
                 if (visible) {
                     if (!menuWasVisible) controls.releaseInputs();
@@ -39,11 +39,11 @@ public class GameActivity extends AuroraActivity {
             android.system.Os.setenv("SMS_AURORA_BACKEND", "opengl", true);
         } catch (android.system.ErrnoException error) { android.util.Log.e("SunshineAurora", "Backend selection failed", error); }
         super.onCreate(state);
-        controls = TouchControls.install(this);
-        Button menu = new Button(this); menuButton = menu; menu.setText("MENU");
+        controls = TouchControls.install(this, this::openMobileMenu);
+        Button menu = new Button(this); menuButton = menu; menu.setText("\u2261"); menu.setTextSize(20); menu.setAlpha(.6f);
         FrameLayout.LayoutParams position = new FrameLayout.LayoutParams(
             FrameLayout.LayoutParams.WRAP_CONTENT, FrameLayout.LayoutParams.WRAP_CONTENT, Gravity.TOP | Gravity.CENTER_HORIZONTAL);
-        position.leftMargin = (int)(180 * getResources().getDisplayMetrics().density);
+        position.leftMargin = 0;
         menu.setOnClickListener(v -> openMobileMenu()); addContentView(menu, position);
         menuHandler.post(menuPoll);
     }

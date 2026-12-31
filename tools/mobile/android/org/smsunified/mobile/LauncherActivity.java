@@ -2,59 +2,297 @@ package org.smsunified.mobile;
 
 import android.app.Activity;
 import android.app.AlertDialog;
+import android.content.ClipData;
+import android.content.ClipboardManager;
 import android.content.Intent;
+import android.content.SharedPreferences;
+import android.content.res.Configuration;
+import android.graphics.Bitmap;
+import android.graphics.BitmapFactory;
+import android.graphics.Color;
+import android.graphics.ImageDecoder;
+import android.graphics.Typeface;
+import android.net.Uri;
+import android.os.Build;
 import android.os.Bundle;
+import android.provider.OpenableColumns;
+import android.view.Gravity;
 import android.view.View;
-import android.widget.Button;
+import android.widget.FrameLayout;
+import android.widget.ImageView;
 import android.widget.LinearLayout;
+import android.widget.ScrollView;
+import android.widget.Space;
 import android.widget.TextView;
 import java.io.File;
 import java.io.FileInputStream;
 import java.io.FileOutputStream;
+import java.io.IOException;
 import java.io.InputStream;
+import java.util.function.Supplier;
 
-/** User-owned disc import stays outside the native game process. */
 public class LauncherActivity extends Activity {
-    private TextView status;
-    private Button play, load;
-    private static final int IMPORT_DISC = 1;
-    @Override public void onCreate(Bundle state) {
-        super.onCreate(state);
-        installMenuResources();
-        installPipelineSeed();
-        LinearLayout layout = new LinearLayout(this);
-        layout.setOrientation(LinearLayout.VERTICAL);
-        layout.setPadding(32, 32, 32, 32);
-        TextView title = new TextView(this);
-        title.setText("Super Mario Sunshine — Aurora"); title.setTextSize(26);
-        layout.addView(title);
-        status = new TextView(this); status.setTextSize(18); layout.addView(status);
-        load = new Button(this); load.setText("Importer mon disque PAL (.iso / .gcm)");
-        load.setOnClickListener(v -> {
-            Intent choose = new Intent(Intent.ACTION_OPEN_DOCUMENT);
-            choose.addCategory(Intent.CATEGORY_OPENABLE); choose.setType("*/*");
-            startActivityForResult(choose, IMPORT_DISC);
-        });
-        layout.addView(load);
-        play = new Button(this); play.setText("Jouer"); play.setOnClickListener(v -> launch()); layout.addView(play);
-        Button settings = new Button(this); settings.setText("Réglages, commandes, sauvegardes et mods");
-        settings.setOnClickListener(v -> { if (hasGame()) launch(true); else new AlertDialog.Builder(this).setMessage("Importe les données du jeu pour ouvrir le menu PartyBoard.").setPositiveButton("Fermer",null).show(); }); layout.addView(settings);
-        Button renderer = new Button(this); showRenderer(renderer);
-        renderer.setOnClickListener(v -> {
-            getSharedPreferences("launcher", MODE_PRIVATE).edit().putBoolean("opengles", !openGles()).commit();
-            showRenderer(renderer);
-        });
-        layout.addView(renderer);
-        Button log = new Button(this); log.setText("Voir le journal du dernier lancement");
-        log.setOnClickListener(v -> showLog()); layout.addView(log);
-        setContentView(layout);
-        refresh();
-        if (state == null && getIntent().getBooleanExtra("launch_game", false) && hasGame()) {
-            getIntent().removeExtra("launch_game");
-            launch();
+    private static final int IMPORT_DISC = 1, PICK_BACKGROUND = 2;
+    private static boolean importing;
+    private static String progress = "", problem = "";
+    private static LauncherActivity current;
+
+    private Look look;
+    private boolean settings;
+    private ImageView scene;
+    private Bitmap wallpaper;
+    private TextView play, discMark, discState, discAction, message;
+
+    private final class Tile {
+        final LinearLayout view = new LinearLayout(LauncherActivity.this);
+        final TextView value = look.label("", 14, Look.SUN, true);
+        final Supplier<String> read;
+
+        Tile(String name, Supplier<String> read, Runnable tap) {
+            this.read = read;
+            view.setOrientation(LinearLayout.VERTICAL);
+            view.setGravity(Gravity.CENTER_VERTICAL);
+            view.setPadding(look.dp(16), look.dp(8), look.dp(16), look.dp(8));
+            view.setMinimumHeight(look.dp(64));
+            view.setBackground(look.card(Look.CARD, 18));
+            view.addView(look.label(name, 16, Color.WHITE, true));
+            view.addView(value);
+            Look.role(view);
+            view.setOnClickListener(pressed -> { tap.run(); value.setText(read.get()); });
+            value.setText(read.get());
         }
     }
-    @Override protected void onResume() { super.onResume(); if (status != null) refresh(); }
+
+    @Override public void onCreate(Bundle state) {
+        super.onCreate(state);
+        look = new Look(this);
+        look.edges();
+        settings = state != null && state.getBoolean("settings");
+        installMenuResources();
+        installPipelineSeed();
+        if (!importing) new File(getExternalFilesDir(null), "game.importing").delete();
+        build();
+        loadWallpaper();
+        if (state == null && getIntent().getBooleanExtra("launch_game", false) && hasGame()) {
+            getIntent().removeExtra("launch_game");
+            launch(false);
+        }
+    }
+
+    @Override protected void onSaveInstanceState(Bundle state) {
+        super.onSaveInstanceState(state);
+        state.putBoolean("settings", settings);
+    }
+
+    @Override public void onConfigurationChanged(Configuration configuration) {
+        super.onConfigurationChanged(configuration);
+        build();
+    }
+
+    @Override protected void onResume() {
+        super.onResume();
+        current = this;
+        build();
+    }
+
+    @Override protected void onDestroy() {
+        if (current == this) current = null;
+        super.onDestroy();
+    }
+
+    @Override public void onBackPressed() {
+        if (settings) open(false);
+        else super.onBackPressed();
+    }
+
+    private void open(boolean show) {
+        settings = show;
+        build();
+    }
+
+    private void build() {
+        boolean wide = getResources().getConfiguration().orientation == Configuration.ORIENTATION_LANDSCAPE;
+        FrameLayout root = new FrameLayout(this);
+        root.setBackgroundColor(Look.DEEP);
+        scene = new ImageView(this);
+        scene.setScaleType(ImageView.ScaleType.CENTER_CROP);
+        scene.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
+        root.addView(scene, new FrameLayout.LayoutParams(-1, -1));
+        showWallpaper();
+
+        LinearLayout page = new LinearLayout(this);
+        page.setPadding(look.dp(20), look.dp(16), look.dp(20), look.dp(16));
+        LinearLayout panel = new LinearLayout(this);
+        panel.setOrientation(LinearLayout.VERTICAL);
+        if (settings) {
+            page.setOrientation(LinearLayout.VERTICAL);
+            buildSettings(panel, wide);
+            page.addView(panel, look.row(0));
+        } else {
+            buildHome(panel);
+            ImageView logo = new ImageView(this);
+            logo.setImageResource(look.drawable("launcher_logo"));
+            logo.setAdjustViewBounds(true);
+            logo.setContentDescription("Ohana Soleil");
+            if (wide) {
+                page.setGravity(Gravity.CENTER_VERTICAL);
+                LinearLayout.LayoutParams left = new LinearLayout.LayoutParams(0, -2, 1);
+                left.gravity = Gravity.TOP;
+                left.setMarginEnd(look.dp(32));
+                page.addView(logo, left);
+                page.addView(panel, new LinearLayout.LayoutParams(0, -2, 1.05f));
+            } else {
+                page.setOrientation(LinearLayout.VERTICAL);
+                page.addView(logo, look.row(12));
+                page.addView(new Space(this), new LinearLayout.LayoutParams(1, 0, 1));
+                page.addView(panel, look.row(16));
+            }
+        }
+        ScrollView scroll = new ScrollView(this);
+        scroll.setFillViewport(true);
+        scroll.setVerticalScrollBarEnabled(false);
+        scroll.addView(page);
+        scroll.setOnApplyWindowInsetsListener((view, insets) -> {
+            view.setPadding(insets.getSystemWindowInsetLeft(), insets.getSystemWindowInsetTop(),
+                insets.getSystemWindowInsetRight(), insets.getSystemWindowInsetBottom());
+            return insets;
+        });
+        root.addView(scroll, new FrameLayout.LayoutParams(-1, -1));
+        root.setSystemUiVisibility(View.SYSTEM_UI_FLAG_LAYOUT_STABLE | View.SYSTEM_UI_FLAG_LAYOUT_FULLSCREEN
+            | View.SYSTEM_UI_FLAG_LAYOUT_HIDE_NAVIGATION);
+        setContentView(root);
+    }
+
+    private void buildHome(LinearLayout panel) {
+        LinearLayout disc = new LinearLayout(this);
+        disc.setGravity(Gravity.CENTER_VERTICAL);
+        disc.setPadding(look.dp(14), look.dp(10), look.dp(16), look.dp(10));
+        disc.setMinimumHeight(look.dp(66));
+        disc.setBackground(look.card(Look.CARD, 20));
+        Look.role(disc);
+        disc.setOnClickListener(view -> chooseDisc());
+        discMark = look.label("", 20, Look.DEEP, true);
+        discMark.setGravity(Gravity.CENTER);
+        disc.addView(discMark, new LinearLayout.LayoutParams(look.dp(38), look.dp(38)));
+        LinearLayout texts = new LinearLayout(this);
+        texts.setOrientation(LinearLayout.VERTICAL);
+        texts.addView(look.label("Disque PAL", 17, Color.WHITE, true));
+        discState = look.label("", 14, Look.PALE, false);
+        texts.addView(discState);
+        LinearLayout.LayoutParams middle = new LinearLayout.LayoutParams(0, -2, 1);
+        middle.setMarginStart(look.dp(12));
+        middle.setMarginEnd(look.dp(10));
+        disc.addView(texts, middle);
+        discAction = look.label("", 14, Look.SUN, true);
+        disc.addView(discAction);
+        panel.addView(disc, look.row(0));
+
+        message = look.label("", 14, Color.WHITE, false);
+        message.setPadding(look.dp(14), look.dp(10), look.dp(14), look.dp(10));
+        message.setBackground(Look.shape(Look.CORAL, look.dp(14)));
+        panel.addView(message, look.row(10));
+
+        play = look.button("JOUER", 25, Look.DEEP, Look.SUN, view -> launch(false));
+        play.setTypeface(Typeface.create("sans-serif-black", Typeface.NORMAL));
+        play.setLetterSpacing(.08f);
+        play.setMinHeight(look.dp(70));
+        panel.addView(play, look.row(12));
+
+        LinearLayout line = new LinearLayout(this);
+        line.addView(look.button("Réglages", 15, Color.WHITE, Look.CARD, view -> open(true)), look.share(1, 0));
+        line.addView(look.button("Boutons tactiles", 15, Color.WHITE, Look.CARD, view -> openControls()), look.share(1.25f, 10));
+        panel.addView(line, look.row(12));
+        refresh();
+    }
+
+    private void refresh() {
+        if (settings || play == null) return;
+        boolean ready = hasGame() && !importing;
+        discMark.setText(ready ? "\u2713" : "1");
+        android.graphics.drawable.GradientDrawable circle = Look.shape(ready ? Look.MINT : Look.SUN, look.dp(19));
+        discMark.setBackground(circle);
+        discState.setText(importing ? progress : ready ? "Prêt à jouer" : "Choisis ton jeu au format ISO ou GCM");
+        discAction.setText(importing ? "" : ready ? "Changer" : "Choisir");
+        play.setEnabled(ready);
+        play.setAlpha(ready ? 1 : .55f);
+        message.setText(problem);
+        message.setVisibility(problem.isEmpty() ? View.GONE : View.VISIBLE);
+    }
+
+    private void buildSettings(LinearLayout panel, boolean wide) {
+        LinearLayout head = new LinearLayout(this);
+        head.setGravity(Gravity.CENTER_VERTICAL);
+        head.addView(look.button("\u2039  Retour", 15, Look.SUN, Look.CARD, view -> open(false)));
+        TextView title = look.label("Réglages", 24, Color.WHITE, true);
+        title.setShadowLayer(look.dp(4), 0, look.dp(1), Color.argb(200, 0, 0, 0));
+        title.setPadding(look.dp(16), 0, 0, 0);
+        head.addView(title);
+        panel.addView(head, look.row(0));
+
+        Tile engine = new Tile("Moteur d'affichage", () -> openGles() ? "OpenGL ES" : "Vulkan (conseillé)",
+            () -> preferences().edit().putBoolean("opengles", !openGles()).commit());
+        Tile format = choice("Format de l'écran", "widescreen", "auto",
+            new String[] {"auto", "16:9", "off"}, new String[] {"Plein écran", "16:9", "4:3 d'origine"});
+        Tile picture = choice("Netteté de l'image", "resolution", "0",
+            new String[] {"0", "1", "2", "3"}, new String[] {"Maximum (écran)", "Origine GameCube", "Nette (x2)", "Très nette (x3)"});
+        Tile rate = choice("Images par seconde", "frame_rate", "30",
+            new String[] {"30", "60"}, new String[] {"30 (d'origine)", "60 (à essayer)"});
+        Tile counters = choice("Vie, pièces et eau", "widescreen_hud", "centre",
+            new String[] {"centre", "edges"}, new String[] {"Vers le centre", "Sur les bords"});
+        Tile smooth = choice("Contours lissés", "msaa", "0", new String[] {"0", "4"}, new String[] {"Non", "Oui (x4)"});
+        Tile horizontal = choice("Caméra gauche / droite", "camera_invert_x", "off",
+            new String[] {"off", "on"}, new String[] {"Normale", "Inversée"});
+        Tile vertical = choice("Caméra haut / bas", "camera_invert_y", "off",
+            new String[] {"off", "on"}, new String[] {"Normale", "Inversée"});
+        Tile touch = choice("Afficher les boutons tactiles", "touch_mode", "auto",
+            new String[] {"auto", "always", "never"}, new String[] {"Auto (cachés avec une manette)", "Toujours", "Jamais"});
+        Tile editor = new Tile("Boutons tactiles", () -> "Place, taille et style", this::openControls);
+        Tile background = new Tile("Fond d'écran", () -> "Choisir une image", this::chooseBackground);
+        Tile restore = new Tile("Fond d'origine", () -> "Le remettre", () -> {
+            new File(getFilesDir(), "wallpaper.jpg").delete();
+            wallpaper = null;
+            showWallpaper();
+        });
+        Tile menu = new Tile("Menu du jeu", () -> "Sauvegardes, son et mods", () -> {
+            if (hasGame()) launch(true);
+            else new AlertDialog.Builder(this).setMessage("Choisis d'abord ton disque PAL.").setPositiveButton("Fermer", null).show();
+        });
+        Tile log = new Tile("Journal", () -> "Voir, copier ou partager", this::showLog);
+        Tile[][] pairs = {{engine, format}, {picture, rate}, {counters, smooth}, {horizontal, vertical},
+            {editor, touch}, {background, restore}, {menu, log}};
+        for (Tile[] pair : pairs) {
+            if (!wide) {
+                for (Tile tile : pair) panel.addView(tile.view, look.row(10));
+                continue;
+            }
+            LinearLayout line = new LinearLayout(this);
+            line.addView(pair[0].view, look.share(1, 0));
+            line.addView(pair[1].view, look.share(1, 10));
+            panel.addView(line, look.row(10));
+        }
+    }
+
+    private Tile choice(String name, String key, String initial, String[] values, String[] labels) {
+        return new Tile(name, () -> {
+            int index = java.util.Arrays.asList(values).indexOf(MobileSettings.get(this, key, initial));
+            return index < 0 ? MobileSettings.get(this, key, initial) : labels[index];
+        }, () -> {
+            int index = java.util.Arrays.asList(values).indexOf(MobileSettings.get(this, key, initial));
+            try { MobileSettings.put(this, key, values[(index + 1) % values.length]); }
+            catch (IOException error) { android.util.Log.e("SunshineSettings", "Save failed", error); }
+        });
+    }
+
+    private SharedPreferences preferences() { return getSharedPreferences("launcher", MODE_PRIVATE); }
+    private boolean openGles() { return preferences().getBoolean("opengles", false); }
+    private void openControls() { startActivity(new Intent(this, ControlsActivity.class)); }
+
+    private void pick(String type, int request) {
+        startActivityForResult(new Intent(Intent.ACTION_OPEN_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE).setType(type), request);
+    }
+    private void chooseBackground() { pick("image/*", PICK_BACKGROUND); }
+    private void chooseDisc() { if (!importing) pick("*/*", IMPORT_DISC); }
+
     private void installMenuResources() {
         File destination = new File(getFilesDir(), "res/partyboard"); destination.mkdirs();
         try {
@@ -88,58 +326,121 @@ public class LauncherActivity extends Activity {
         File base = getExternalFilesDir(null);
         return base != null && (new File(base, "game.iso").isFile() || new File(base, "game/files").isDirectory());
     }
-    private boolean openGles() { return getSharedPreferences("launcher", MODE_PRIVATE).getBoolean("opengles", false); }
-    private void showRenderer(Button button) { button.setText("Moteur d'affichage : " + (openGles() ? "OpenGL ES (essai)" : "Vulkan")); }
-    private void refresh() {
-        boolean ready = hasGame(); play.setEnabled(ready);
-        status.setText(ready ? "Données du jeu disponibles. Manette ou commandes tactiles." : "Importe ton disque PAL pour commencer.");
-    }
-    private void launch() {
-        launch(false);
-    }
+
     private void launch(boolean menu) {
         Intent game = new Intent(this, GameActivity.class);
+        if (getIntent().getExtras() != null) game.putExtras(getIntent().getExtras());
         game.putExtra("open_menu", menu);
         game.putExtra("opengles", openGles());
-        game.putExtra("capture_frames", getIntent().getBooleanExtra("capture_frames", false));
-        game.putExtra("stage_diagnostic", getIntent().getBooleanExtra("stage_diagnostic", false));
-        game.putExtra("diagnostic_stage", getIntent().getIntExtra("diagnostic_stage", 2));
-        game.putExtra("diagnostic_scenario", getIntent().getIntExtra("diagnostic_scenario", 0));
-        game.putExtra("diagnostic_frames", getIntent().getIntExtra("diagnostic_frames", 1800));
-        game.putExtra("performance_profile", getIntent().getBooleanExtra("performance_profile", false));
-        game.putExtra("fifo_reference", getIntent().getBooleanExtra("fifo_reference", false));
-        game.putExtra("surface_reference", getIntent().getBooleanExtra("surface_reference", false));
-        game.putExtra("shader_cold_test", getIntent().getBooleanExtra("shader_cold_test", false));
         startActivity(game);
     }
+
     @Override protected void onActivityResult(int request, int result, Intent selection) {
         super.onActivityResult(request, result, selection);
-        if (request != IMPORT_DISC || result != RESULT_OK || selection == null || selection.getData() == null) return;
-        load.setEnabled(false); play.setEnabled(false); status.setText("Import du disque…");
-        final android.net.Uri uri = selection.getData();
+        if (result != RESULT_OK || selection == null || selection.getData() == null) return;
+        if (request == IMPORT_DISC) importDisc(selection.getData());
+        else if (request == PICK_BACKGROUND) importBackground(selection.getData());
+    }
+
+    private static void update() {
+        LauncherActivity activity = current;
+        if (activity != null) activity.runOnUiThread(activity::refresh);
+    }
+
+    private long sizeOf(Uri uri) {
+        try (android.database.Cursor cursor = getContentResolver().query(uri, new String[] {OpenableColumns.SIZE}, null, null, null)) {
+            return cursor != null && cursor.moveToFirst() && !cursor.isNull(0) ? cursor.getLong(0) : 0;
+        } catch (RuntimeException unknown) { return 0; }
+    }
+
+    private void importDisc(Uri uri) {
+        if (importing) return;
+        importing = true;
+        problem = "";
+        progress = "Copie du disque\u2026";
+        refresh();
+        final android.content.ContentResolver resolver = getContentResolver();
+        final File folder = getExternalFilesDir(null);
+        final long total = sizeOf(uri);
         new Thread(() -> {
-            String error = null;
-            File folder = getExternalFilesDir(null);
             File temporary = new File(folder, "game.importing");
-            try (InputStream input = getContentResolver().openInputStream(uri)) {
-                if (input == null) throw new java.io.IOException("Disque illisible");
-                byte[] header = new byte[32]; int length = 0;
-                while (length < header.length) { int got = input.read(header, length, header.length - length); if (got < 0) break; length += got; }
-                if (length != 32 || header[0] != 'G' || header[1] != 'M' || header[2] != 'S' || header[3] != 'P'
-                    || header[4] != '0' || header[5] != '1' || (header[28] & 255) != 0xC2 || (header[29] & 255) != 0x33
-                    || (header[30] & 255) != 0x9F || (header[31] & 255) != 0x3D)
-                    throw new java.io.IOException("Cette version attend un disque GameCube PAL GMSP01 au format ISO/GCM.");
-                try (FileOutputStream output = new FileOutputStream(temporary)) {
-                    output.write(header); byte[] buffer = new byte[1024 * 1024]; int got;
-                    while ((got = input.read(buffer)) != -1) output.write(buffer, 0, got);
-                    output.getFD().sync();
+            try (InputStream input = resolver.openInputStream(uri)) {
+                if (input == null) throw new IOException("Je n'arrive pas à lire ce fichier.");
+                byte[] header = new byte[32];
+                int length = 0;
+                while (length < header.length) {
+                    int got = input.read(header, length, header.length - length);
+                    if (got < 0) break;
+                    length += got;
                 }
-                if (!temporary.renameTo(new File(folder, "game.iso"))) throw new java.io.IOException("Impossible de finaliser l'import");
-            } catch (Exception problem) { error = problem.getMessage(); temporary.delete(); }
-            final String message = error;
-            runOnUiThread(() -> { load.setEnabled(true); refresh(); if (message != null) status.setText(message); });
+                if (length != 32 || !new String(header, 0, 6, java.nio.charset.StandardCharsets.ISO_8859_1).equals("GMSP01")
+                    || (header[28] & 255) != 0xC2 || (header[29] & 255) != 0x33 || (header[30] & 255) != 0x9F || (header[31] & 255) != 0x3D)
+                    throw new IOException("Ce fichier n'est pas le bon disque. Il faut la version européenne (PAL, GMSP01) au format ISO ou GCM.");
+                try (FileOutputStream output = new FileOutputStream(temporary)) {
+                    output.write(header);
+                    byte[] buffer = new byte[1024 * 1024];
+                    long done = header.length;
+                    int got, shown = -1;
+                    while ((got = input.read(buffer)) != -1) {
+                        output.write(buffer, 0, got);
+                        done += got;
+                        int percent = total > 0 ? (int) Math.min(100, done * 100 / total) : 0;
+                        if (total > 0 && percent != shown) {
+                            shown = percent;
+                            progress = "Copie du disque : " + percent + " %";
+                            update();
+                        }
+                    }
+                    output.getFD().sync();
+                    if (total > 0 && done < total) throw new IOException("La copie est incomplète. Réessaie.");
+                }
+                if (!temporary.renameTo(new File(folder, "game.iso"))) throw new IOException("Je n'arrive pas à terminer la copie.");
+            } catch (Exception error) {
+                temporary.delete();
+                problem = error.getMessage() == null ? "La copie a échoué." : error.getMessage();
+            }
+            importing = false;
+            update();
         }, "DiscImport").start();
     }
+
+    private void importBackground(Uri uri) {
+        new Thread(() -> {
+            File target = new File(getFilesDir(), "wallpaper.jpg"), temporary = new File(getFilesDir(), "wallpaper.tmp");
+            try {
+                Bitmap picture = ImageDecoder.decodeBitmap(ImageDecoder.createSource(getContentResolver(), uri), (decoder, info, source) -> {
+                    decoder.setAllocator(ImageDecoder.ALLOCATOR_SOFTWARE);
+                    int side = Math.max(info.getSize().getWidth(), info.getSize().getHeight());
+                    if (side > 3200) decoder.setTargetSize(Math.max(1, (int) (info.getSize().getWidth() * 3200L / side)),
+                        Math.max(1, (int) (info.getSize().getHeight() * 3200L / side)));
+                });
+                try (FileOutputStream output = new FileOutputStream(temporary)) {
+                    if (!picture.compress(Bitmap.CompressFormat.JPEG, 92, output)) throw new IOException("compress");
+                }
+                if (!temporary.renameTo(target)) throw new IOException("rename");
+                runOnUiThread(() -> { wallpaper = picture; showWallpaper(); });
+            } catch (Exception error) {
+                temporary.delete();
+                android.util.Log.e("SunshineLauncher", "Wallpaper import failed", error);
+                runOnUiThread(() -> android.widget.Toast.makeText(this, "Je n'arrive pas à ouvrir cette image.", android.widget.Toast.LENGTH_LONG).show());
+            }
+        }).start();
+    }
+
+    private void loadWallpaper() {
+        File file = new File(getFilesDir(), "wallpaper.jpg");
+        if (!file.isFile()) return;
+        new Thread(() -> {
+            Bitmap picture = BitmapFactory.decodeFile(file.getPath());
+            runOnUiThread(() -> { wallpaper = picture; showWallpaper(); });
+        }).start();
+    }
+
+    private void showWallpaper() {
+        if (wallpaper != null) scene.setImageBitmap(wallpaper);
+        else scene.setImageResource(look.drawable("launcher_scene"));
+    }
+
     static void archiveLog(File folder, String engine) {
         String before = readLog(folder, "engine.txt");
         if (!before.isEmpty()) new File(folder, "game-runtime.log").renameTo(new File(folder, "game-" + before + ".log"));
@@ -161,13 +462,14 @@ public class LauncherActivity extends Activity {
         String engine = readLog("engine.txt"), other = engine.equals("opengles") ? "vulkan" : "opengles";
         String last = readLog("game-runtime.log"), previous = readLog("game-" + other + ".log");
         boolean found = last.length() + previous.length() > 0;
-        String message = found ? "=== DERNIER LANCEMENT : " + engine + " ===\n" + last + "\n=== DERNIER ESSAI : " + other + " ===\n" + (previous.isEmpty() ? "(aucun)" : previous) : "Aucun lancement enregistré.";
-        final String text = "Sunshine " + android.os.Build.MODEL + " Android " + android.os.Build.VERSION.RELEASE + "\n" + message;
-        AlertDialog.Builder dialog = new AlertDialog.Builder(this).setTitle("Dernier lancement").setMessage(message).setPositiveButton("Fermer", null);
+        String message = found ? "=== DERNIER LANCEMENT : " + engine + " ===\n" + last + "\n=== DERNIER ESSAI : " + other + " ===\n"
+            + (previous.isEmpty() ? "(aucun)" : previous) : "Aucun lancement enregistré.";
+        String text = "Sunshine " + Build.MODEL + " Android " + Build.VERSION.RELEASE + "\n" + message;
+        AlertDialog.Builder dialog = new AlertDialog.Builder(this).setTitle("Journal").setMessage(message).setPositiveButton("Fermer", null);
         if (found) {
-            dialog.setNegativeButton("Copier", (d, w) -> ((android.content.ClipboardManager)getSystemService(CLIPBOARD_SERVICE))
-                .setPrimaryClip(android.content.ClipData.newPlainText("journal", text)));
-            dialog.setNeutralButton("Partager", (d, w) -> startActivity(Intent.createChooser(
+            dialog.setNegativeButton("Copier", (view, which) -> ((ClipboardManager) getSystemService(CLIPBOARD_SERVICE))
+                .setPrimaryClip(ClipData.newPlainText("journal", text)));
+            dialog.setNeutralButton("Partager", (view, which) -> startActivity(Intent.createChooser(
                 new Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_TEXT, text), "Journal")));
         }
         dialog.show();
