@@ -1911,6 +1911,7 @@ int backendFromEnv() {
     if (!strcmp(e, "d3d12")) return 2;
     if (!strcmp(e, "vulkan")) return 4;
     if (!strcmp(e, "opengl")) return 5;
+    if (!strcmp(e, "opengles")) return 6;
     return 2;
 }
 

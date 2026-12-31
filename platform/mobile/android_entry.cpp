@@ -35,7 +35,7 @@ extern "C" __attribute__((visibility("default"))) int SDL_main(int argc, char** 
     const char* external = SDL_GetAndroidExternalStoragePath();
     if (!internal || !external) return 2;
     const std::string root(internal), data(external);
-    const int log = open((root + "/game-runtime.log").c_str(), O_WRONLY | O_CREAT | O_APPEND, 0600);
+    const int log = open((root + "/game-runtime.log").c_str(), O_WRONLY | O_CREAT | O_TRUNC | O_APPEND, 0600);
     if (log >= 0) { dup2(log, STDERR_FILENO); dup2(log, STDOUT_FILENO); close(log); }
     setvbuf(stderr, nullptr, _IONBF, 0);
     std::fprintf(stderr, "[android] one session per game process, private configuration, real-time simulation\n");
@@ -53,6 +53,7 @@ extern "C" __attribute__((visibility("default"))) int SDL_main(int argc, char** 
     // production default. This changes the test driver, never game quality.
     for (int i = 1; i < argc; ++i) {
         if (!std::strcmp(argv[i], "--android-menu")) environment("SMS_MENU_ON_START", "1");
+        if (!std::strcmp(argv[i], "--android-opengles")) environment("SMS_AURORA_BACKEND", "opengles");
         if (!std::strcmp(argv[i], "--android-cpu-adapter"))
             environment("SMS_AURORA_ALLOW_CPU_ADAPTER", "1");
         if (!std::strcmp(argv[i], "--android-capture")) {

@@ -39,6 +39,12 @@ public class LauncherActivity extends Activity {
         play = new Button(this); play.setText("Jouer"); play.setOnClickListener(v -> launch()); layout.addView(play);
         Button settings = new Button(this); settings.setText("Réglages, commandes, sauvegardes et mods");
         settings.setOnClickListener(v -> { if (hasGame()) launch(true); else new AlertDialog.Builder(this).setMessage("Importe les données du jeu pour ouvrir le menu PartyBoard.").setPositiveButton("Fermer",null).show(); }); layout.addView(settings);
+        Button renderer = new Button(this); showRenderer(renderer);
+        renderer.setOnClickListener(v -> {
+            getSharedPreferences("launcher", MODE_PRIVATE).edit().putBoolean("opengles", !openGles()).commit();
+            showRenderer(renderer);
+        });
+        layout.addView(renderer);
         Button log = new Button(this); log.setText("Voir le journal du dernier lancement");
         log.setOnClickListener(v -> showLog()); layout.addView(log);
         setContentView(layout);
@@ -82,6 +88,8 @@ public class LauncherActivity extends Activity {
         File base = getExternalFilesDir(null);
         return base != null && (new File(base, "game.iso").isFile() || new File(base, "game/files").isDirectory());
     }
+    private boolean openGles() { return getSharedPreferences("launcher", MODE_PRIVATE).getBoolean("opengles", false); }
+    private void showRenderer(Button button) { button.setText("Moteur d'affichage : " + (openGles() ? "OpenGL ES (essai)" : "Vulkan")); }
     private void refresh() {
         boolean ready = hasGame(); play.setEnabled(ready);
         status.setText(ready ? "Données du jeu disponibles. Manette ou commandes tactiles." : "Importe ton disque PAL pour commencer.");
@@ -92,6 +100,7 @@ public class LauncherActivity extends Activity {
     private void launch(boolean menu) {
         Intent game = new Intent(this, GameActivity.class);
         game.putExtra("open_menu", menu);
+        game.putExtra("opengles", openGles());
         game.putExtra("capture_frames", getIntent().getBooleanExtra("capture_frames", false));
         game.putExtra("stage_diagnostic", getIntent().getBooleanExtra("stage_diagnostic", false));
         game.putExtra("diagnostic_stage", getIntent().getIntExtra("diagnostic_stage", 2));
@@ -132,13 +141,22 @@ public class LauncherActivity extends Activity {
         }, "DiscImport").start();
     }
     private void showLog() {
-        String message;
+        String message; boolean found = false;
         File path = new File(getFilesDir(), "game-runtime.log");
         try (FileInputStream input = new FileInputStream(path)) {
-            long skip = Math.max(0, path.length() - 12000); input.getChannel().position(skip);
-            byte[] bytes = new byte[12000]; int got = input.read(bytes);
+            long skip = Math.max(0, path.length() - 60000); input.getChannel().position(skip);
+            byte[] bytes = new byte[60000]; int got = input.read(bytes);
+            found = got > 0;
             message = got > 0 ? new String(bytes, 0, got, java.nio.charset.StandardCharsets.UTF_8) : "Journal vide.";
         } catch (Exception absent) { message = "Aucun lancement enregistré."; }
-        new AlertDialog.Builder(this).setTitle("Dernier lancement").setMessage(message).setPositiveButton("Fermer", null).show();
+        final String text = "Sunshine " + android.os.Build.MODEL + " Android " + android.os.Build.VERSION.RELEASE + "\n" + message;
+        AlertDialog.Builder dialog = new AlertDialog.Builder(this).setTitle("Dernier lancement").setMessage(message).setPositiveButton("Fermer", null);
+        if (found) {
+            dialog.setNegativeButton("Copier", (d, w) -> ((android.content.ClipboardManager)getSystemService(CLIPBOARD_SERVICE))
+                .setPrimaryClip(android.content.ClipData.newPlainText("journal", text)));
+            dialog.setNeutralButton("Partager", (d, w) -> startActivity(Intent.createChooser(
+                new Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_TEXT, text), "Journal")));
+        }
+        dialog.show();
     }
 }

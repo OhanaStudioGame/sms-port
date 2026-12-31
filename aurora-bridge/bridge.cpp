@@ -6,6 +6,10 @@
 #ifdef __ANDROID__
 #include "sms_aurora_audio.h"
 #include <android/log.h>
+#include <dlfcn.h>
+#include <unistd.h>
+#include <ucontext.h>
+#include <unwind.h>
 #endif
 #include "ui_internal.h"
 #include "gfx/common.hpp"
@@ -177,6 +181,7 @@ void logCallback(AuroraLogLevel level, const char* module, const char* message, 
         ANDROID_LOG_WARN, ANDROID_LOG_ERROR, ANDROID_LOG_FATAL};
     const unsigned index = level >= LOG_DEBUG && level <= LOG_FATAL ? unsigned(level) : unsigned(LOG_ERROR);
     __android_log_print(priorities[index], "SunshineAurora", "%s: %.*s", module, int(len), message);
+    if (level >= LOG_INFO) std::fprintf(stderr, "[aurora] %s: %.*s\n", module, int(len), message);
 #else
     static const char* const kLevel[] = {"debug", "info", "warning", "error", "fatal"};
     std::fprintf(stderr, "[aurora %s] %s: %.*s\n", kLevel[level <= LOG_FATAL ? level : LOG_ERROR], module, int(len),
@@ -184,6 +189,58 @@ void logCallback(AuroraLogLevel level, const char* module, const char* message, 
     if (level >= LOG_ERROR) std::fflush(stderr);
 #endif
 }
+
+#ifdef __ANDROID__
+struct Trace {
+    int count = 0;
+};
+
+void describe(int index, uintptr_t at) {
+    Dl_info info{};
+    if (dladdr(reinterpret_cast<void*>(at), &info) && info.dli_fname) {
+        const char* slash = std::strrchr(info.dli_fname, '/');
+        std::fprintf(stderr, "[crash] #%d %s+0x%zx %s\n", index, slash ? slash + 1 : info.dli_fname,
+                     size_t(at - reinterpret_cast<uintptr_t>(info.dli_fbase)), info.dli_sname ? info.dli_sname : "");
+    } else {
+        std::fprintf(stderr, "[crash] #%d %zx\n", index, size_t(at));
+    }
+}
+
+_Unwind_Reason_Code traceFrame(_Unwind_Context* context, void* data) {
+    auto& trace = *static_cast<Trace*>(data);
+    if (const uintptr_t at = _Unwind_GetIP(context)) describe(trace.count, at);
+    return ++trace.count < 40 ? _URC_NO_REASON : _URC_END_OF_STACK;
+}
+
+void onCrash(int sig, siginfo_t* info, void* data) {
+    static volatile sig_atomic_t entered = 0;
+    if (entered++) _exit(128 + sig);
+    const auto* state = static_cast<const ucontext_t*>(data);
+    std::fprintf(stderr, "[crash] signal %d code %d address %p thread %d\n", sig, info ? info->si_code : 0,
+                 info ? info->si_addr : nullptr, int(gettid()));
+#ifdef __aarch64__
+    describe(-2, uintptr_t(state->uc_mcontext.pc));
+    describe(-1, uintptr_t(state->uc_mcontext.regs[30]));
+#endif
+    Trace trace;
+    _Unwind_Backtrace(traceFrame, &trace);
+    std::fprintf(stderr, "[crash] end\n");
+    std::signal(sig, SIG_DFL);
+    raise(sig);
+}
+
+void watchCrashes() {
+    static char stack[65536];
+    stack_t alternate{};
+    alternate.ss_sp = stack;
+    alternate.ss_size = sizeof(stack);
+    sigaltstack(&alternate, nullptr);
+    struct sigaction action {};
+    action.sa_sigaction = onCrash;
+    action.sa_flags = SA_SIGINFO | SA_ONSTACK;
+    for (const int sig : {SIGSEGV, SIGBUS, SIGILL, SIGFPE, SIGABRT, SIGTRAP}) sigaction(sig, &action, nullptr);
+}
+#endif
 
 SDL_Window* mainWindow() {
     int count = 0;
@@ -417,6 +474,9 @@ extern "C" {
 
 int sab_init(const SabConfig* c) {
     if (s_ready) return 1;
+#ifdef __ANDROID__
+    watchCrashes();
+#endif
 #ifdef _WIN32
     std::signal(SIGABRT, onAbort);
     AddVectoredExceptionHandler(1, onException);
@@ -463,6 +523,9 @@ int sab_init(const SabConfig* c) {
     s_fifo.resize(256 * 1024);
     GXInit(s_fifo.data(), uint32_t(s_fifo.size()));
     s_ready = true;
+#ifdef __ANDROID__
+    std::fprintf(stderr, "[android] engine ready: %s\n", sab_backend_name());
+#endif
     s_gxThread.start();
     pumpAurora();  // opens gamepads: Aurora initialises input on the first update
     const char* precompile = std::getenv("SMS_AURORA_PRECOMPILE");

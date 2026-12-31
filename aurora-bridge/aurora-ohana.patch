@@ -1,0 +1,74 @@
+diff --git a/lib/webgpu/gpu.cpp b/lib/webgpu/gpu.cpp
+index a4a1e4d..85001cd 100644
+--- a/lib/webgpu/gpu.cpp
++++ b/lib/webgpu/gpu.cpp
+@@ -1,5 +1,6 @@
+ #include "gpu.hpp"
+ 
++#include <atomic>
+ #include <algorithm>
+ #include <array>
+ #include <cmath>
+@@ -797,6 +798,8 @@ bool initialize(AuroraBackend auroraBackend, bool allowCpu) {
+   }
+   {
+     const wgpu::RequestAdapterOptions options{
++        .featureLevel = backend == wgpu::BackendType::OpenGLES ? wgpu::FeatureLevel::Compatibility
++                                                               : wgpu::FeatureLevel::Core,
+         .powerPreference = wgpu::PowerPreference::HighPerformance,
+         .backendType = backend,
+         .compatibleSurface = g_surface,
+@@ -919,7 +922,7 @@ bool initialize(AuroraBackend auroraBackend, bool allowCpu) {
+       "emit_hlsl_debug_symbols",
+ #endif
+ #endif
+-#ifdef NDEBUG
++#if defined(NDEBUG) && !defined(ANDROID)
+       "skip_validation",
+       "disable_robustness",
+ #endif
+@@ -928,12 +931,20 @@ bool initialize(AuroraBackend auroraBackend, bool allowCpu) {
+ #endif
+       "disable_symbol_renaming",
+       "enable_immediate_error_handling",
++#ifdef ANDROID
++      "gl_allow_context_on_multi_threads",
++#endif
+         /* clang-format on */
+     };
++    constexpr std::array disableToggles{
++      "use_spirv_reconvergence_mode",
++    };
+     wgpu::DawnTogglesDescriptor togglesDescriptor({
+         .nextInChain = &cacheDescriptor,
+         .enabledToggleCount = enableToggles.size(),
+         .enabledToggles = enableToggles.data(),
++        .disabledToggleCount = disableToggles.size(),
++        .disabledToggles = disableToggles.data(),
+     });
+ #endif
+     wgpu::DeviceDescriptor deviceDescriptor({
+@@ -947,7 +958,12 @@ bool initialize(AuroraBackend auroraBackend, bool allowCpu) {
+     deviceDescriptor.SetUncapturedErrorCallback(
+         [](const wgpu::Device& device, wgpu::ErrorType type, wgpu::StringView message) {
+           if (!g_shuttingDown) {
++#ifdef ANDROID
++            static std::atomic_uint reported{0};
++            if (reported.fetch_add(1) < 40) Log.error("WebGPU error {}: {}", underlying(type), message);
++#else
+             FATAL("WebGPU error {}: {}", underlying(type), message);
++#endif
+           }
+         });
+     deviceDescriptor.SetDeviceLostCallback(
+@@ -1031,8 +1047,10 @@ bool initialize(AuroraBackend auroraBackend, bool allowCpu) {
+       .msaaSamples = g_config.msaa,
+       .textureAnisotropy = g_config.maxTextureAnisotropy,
+   };
++  Log.info("Creating display pipelines");
+   create_copy_pipeline();
+   create_resample_pipeline();
++  Log.info("Configuring surface {}x{}", size.native_fb_width, size.native_fb_height);
+   {
+     window::SurfaceLock surfaceLock;
+     resize_swapchain(size.fb_width, size.fb_height, size.native_fb_width, size.native_fb_height, true);

@@ -83,6 +83,7 @@ public class GameActivity extends AuroraActivity {
         boolean emulator = Build.HARDWARE.contains("ranchu") || Build.HARDWARE.contains("goldfish");
         java.util.ArrayList<String> arguments = new java.util.ArrayList<>();
         if (emulator) arguments.add("--android-cpu-adapter");
+        if (getIntent().getBooleanExtra("opengles", false)) arguments.add("--android-opengles");
         if (getIntent().getBooleanExtra("capture_frames", false)) arguments.add("--android-capture");
         if (getIntent().getBooleanExtra("stage_diagnostic", false)) {
             arguments.add("--android-stage-tour");
