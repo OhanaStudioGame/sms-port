@@ -33,6 +33,7 @@ mkdir -p "$game"
 curl -fsSL --retry 5 -o "$game/release.apk" "https://github.com/zeranemesis/sms-port/releases/download/cubeshelf-v0.4.0-rc.2/Sunshine-Aurora-arm64-v8a.apk"
 echo "793f25d58e56c401733e00228dd1b6d4cc70cc63b1a2fb93da3ab23c5fb2ebdc  $game/release.apk" | sha256sum -c
 unzip -qo "$game/release.apk" 'lib/arm64-v8a/libsms.so' 'assets/*' -d "$game"
+python3 "$root/tools/mobile/patch-game.py" "$game/lib/arm64-v8a/libsms.so"
 
 stage="$root/build/apk"
 rm -rf "$stage"
