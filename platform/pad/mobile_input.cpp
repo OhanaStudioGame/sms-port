@@ -103,6 +103,12 @@ extern "C" void sms_mobile_set_menu_visible(int visible) {
     mobileMenuVisible.store(visible != 0);
     if (visible) sms_mobile_pad_clear(-1);
 }
+static std::atomic<int> framesShown{0};
+extern "C" void sms_mobile_frame_shown() { framesShown.fetch_add(1, std::memory_order_relaxed); }
+extern "C" JNIEXPORT jint JNICALL
+Java_org_smsunified_mobile_GameActivity_nativeFrames(JNIEnv*, jclass) {
+    return framesShown.load(std::memory_order_relaxed);
+}
 extern "C" JNIEXPORT jboolean JNICALL
 Java_org_smsunified_mobile_GameActivity_nativeMenuVisible(JNIEnv*, jclass) {
     return mobileMenuVisible.load() ? JNI_TRUE : JNI_FALSE;

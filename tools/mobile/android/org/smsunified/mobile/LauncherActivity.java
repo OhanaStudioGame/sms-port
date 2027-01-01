@@ -255,6 +255,7 @@ public class LauncherActivity extends Activity {
             new String[] {"0", "1", "2", "3"}, new String[] {"Maximum (écran)", "Origine GameCube", "Nette (x2)", "Très nette (x3)"});
         Tile rate = choice("Images par seconde", "frame_rate", "30",
             new String[] {"30", "60"}, new String[] {"30 (d'origine)", "60 (à essayer)"});
+        Tile fps = choice("Compteur FPS", GameActivity.COUNTER, "off", new String[] {"off", "on"}, new String[] {"Caché", "Affiché"});
         Tile counters = choice("Vie, pièces et eau", "widescreen_hud", "centre",
             new String[] {"centre", "edges"}, new String[] {"Vers le centre", "Sur les bords"});
         Tile smooth = choice("Contours lissés", "msaa", "0", new String[] {"0", "4"}, new String[] {"Non", "Oui (x4)"});
@@ -288,7 +289,7 @@ public class LauncherActivity extends Activity {
             () -> { if (sensor) Gyro.nextSpeed(this); });
         Tile flip = new Tile("Gyroscope haut / bas", () -> Gyro.inverted(this) ? "Inversé" : "Normal", () -> Gyro.flip(this));
         Tile[][] pairs = {{textures, cheats[0]}, {gyro, flip}, {keep, bring}, {controller, editor}, {touch, format}, {picture, engine},
-            {rate, smooth}, {counters, rumble}, {horizontal, vertical}, {background, restore}, {menu, log}};
+            {rate, fps}, {smooth, counters}, {rumble, menu}, {horizontal, vertical}, {background, restore}, {log}};
         for (Tile[] pair : pairs) {
             if (!wide) {
                 for (Tile tile : pair) panel.addView(tile.view, look.row(10));

@@ -1,5 +1,6 @@
 package org.smsunified.mobile;
 
+import android.graphics.Color;
 import android.os.Build;
 import android.os.Process;
 import android.os.Bundle;
@@ -20,8 +21,44 @@ public class GameActivity extends AuroraActivity {
     private final Vibration vibration = new Vibration();
     private PhotoMode photo;
     private static native boolean nativeMenuVisible();
+    private static native int nativeFrames();
+    static final String COUNTER = "fps_counter";
     private final android.os.Handler menuHandler = new android.os.Handler(android.os.Looper.getMainLooper());
     private boolean menuWasVisible;
+    private android.widget.TextView counter;
+    private boolean counting;
+    private int lastFrames;
+    private long lastCount;
+    private final Runnable count = new Runnable() {
+        @Override public void run() {
+            if (!counting) return;
+            int frames = nativeFrames();
+            long now = android.os.SystemClock.elapsedRealtime();
+            if (lastCount != 0) {
+                int rate = Math.round((frames - lastFrames) * 1000f / Math.max(1, now - lastCount));
+                counter.setText(rate + " FPS");
+            }
+            lastFrames = frames;
+            lastCount = now;
+            counter.setVisibility(nativeMenuVisible() || photo != null ? View.INVISIBLE : View.VISIBLE);
+            menuHandler.postDelayed(this, 1000);
+        }
+    };
+    private void startCounter() {
+        menuHandler.removeCallbacks(count);
+        counting = MobileSettings.get(this, COUNTER, "off").equals("on");
+        lastCount = 0;
+        counter.setText("-- FPS");
+        counter.setVisibility(View.INVISIBLE);
+        if (counting) menuHandler.post(count);
+    }
+    private void switchCounter() {
+        try { MobileSettings.put(this, COUNTER, counting ? "off" : "on"); }
+        catch (java.io.IOException error) { android.util.Log.e("SunshineSettings", "Save failed", error); }
+        startCounter();
+        counterButton.setText(counting ? "Cacher les FPS" : "Afficher les FPS");
+    }
+    private android.widget.TextView counterButton;
     private final Runnable menuPoll = new Runnable() {
         @Override public void run() {
             boolean visible = nativeMenuVisible();
@@ -63,6 +100,17 @@ public class GameActivity extends AuroraActivity {
         row.addView(look.button("Triches", 15, Look.SUN, Look.CARD, view -> Cheats.show(this, () -> Cheats.apply(this))));
         row.addView(look.button("Niveaux", 15, Look.SUN, Look.CARD, view -> Levels.show(this, this::leaveMenu)));
         row.addView(look.button("Photo", 15, Look.SUN, Look.CARD, view -> startPhoto()));
+        counter = look.label("-- FPS", 18, Color.WHITE, true);
+        counter.setPadding(look.dp(10), look.dp(3), look.dp(10), look.dp(3));
+        counter.setBackground(Look.shape(Color.argb(190, 0, 0, 0), look.dp(8)));
+        counter.setVisibility(View.INVISIBLE);
+        FrameLayout.LayoutParams corner = new FrameLayout.LayoutParams(
+            FrameLayout.LayoutParams.WRAP_CONTENT, FrameLayout.LayoutParams.WRAP_CONTENT, Gravity.BOTTOM | Gravity.CENTER_HORIZONTAL);
+        corner.bottomMargin = look.dp(6);
+        addContentView(counter, corner);
+        startCounter();
+        counterButton = look.button(counting ? "Cacher les FPS" : "Afficher les FPS", 15, Look.SUN, Look.CARD, view -> switchCounter());
+        row.addView(counterButton);
         tools = row;
         tools.setVisibility(View.GONE);
         addContentView(tools, new FrameLayout.LayoutParams(
@@ -102,6 +150,7 @@ public class GameActivity extends AuroraActivity {
         if (controls != null) {
             Cheats.apply(this);
             vibration.start(this);
+            startCounter();
         }
     }
     @Override public void onWindowFocusChanged(boolean focused) {
@@ -123,6 +172,7 @@ public class GameActivity extends AuroraActivity {
         if (controls != null) controls.releaseInputs();
         if (gyro != null) gyro.stop();
         vibration.stop();
+        counting = false;
         super.onPause();
     }
     @Override protected String[] getLibraries() {
