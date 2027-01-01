@@ -2,8 +2,16 @@
 // Keep this JNI entry explicit in the export map: GX internals stay private.
 #include "window.hpp"
 #include <jni.h>
+#include <atomic>
 #include <SDL3/SDL_events.h>
 #include <SDL3/SDL_init.h>
+
+extern "C" std::atomic<int> g_frames_shown;
+
+extern "C" JNIEXPORT jint JNICALL
+Java_org_smsunified_mobile_GameActivity_nativeFrames(JNIEnv*, jclass) {
+    return g_frames_shown.load(std::memory_order_relaxed);
+}
 
 extern "C" JNIEXPORT void JNICALL
 Java_org_smsunified_mobile_AuroraActivity_nativeSurfaceReady(JNIEnv*, jclass, jboolean ready) {

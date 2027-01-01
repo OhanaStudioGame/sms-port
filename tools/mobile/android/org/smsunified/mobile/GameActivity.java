@@ -32,7 +32,13 @@ public class GameActivity extends AuroraActivity {
     private final Runnable count = new Runnable() {
         @Override public void run() {
             if (!counting) return;
-            int frames = nativeFrames();
+            int frames;
+            try { frames = nativeFrames(); }
+            catch (UnsatisfiedLinkError error) {
+                android.util.Log.e("SunshineAurora", "Frame counter unavailable", error);
+                counting = false;
+                return;
+            }
             long now = android.os.SystemClock.elapsedRealtime();
             if (lastCount != 0) {
                 int rate = Math.round((frames - lastFrames) * 1000f / Math.max(1, now - lastCount));

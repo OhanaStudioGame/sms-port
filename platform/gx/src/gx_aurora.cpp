@@ -47,9 +47,6 @@ static int _mkdir(const char* path) { return mkdir(path, 0777); }
 #include <vector>
 
 extern "C" uint32_t VIGetRetraceCount(void);
-#ifdef __ANDROID__
-extern "C" void sms_mobile_frame_shown() __attribute__((weak));  // mobile_input.cpp: the app's frame counter
-#endif
 extern "C" int port_fps60_active __attribute__((weak));  // the game's (frame rate patches)
 extern "C" int port_frame_rate __attribute__((weak));            // port_runtime.cpp
 extern "C" int port_frame_rate_auto_capped __attribute__((weak));
@@ -1690,9 +1687,6 @@ bool prepareScanout(const void* explicitXfb = nullptr, bool force = false) {
     s_presentedXfb = xfb; s_presentedSerial = serial; s_presentedBlack = black;
     s_presentedWidth = width; s_presentedHeight = height; s_haveScanout = true;
     ++s_presentedCount;
-#ifdef __ANDROID__
-    if (!black && sms_mobile_frame_shown) sms_mobile_frame_shown();
-#endif
     static const bool log = getenv("SMS_VI_LOG") != nullptr;
     static unsigned logged = 0;
     if (log && logged++ < 120)

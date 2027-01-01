@@ -1,4 +1,4 @@
 {
-  global: sab_*; Java_org_smsunified_mobile_AuroraActivity_nativeSurfaceReady;
+  global: sab_*; Java_org_smsunified_mobile_AuroraActivity_nativeSurfaceReady; Java_org_smsunified_mobile_GameActivity_nativeFrames;
   local: *;
 };

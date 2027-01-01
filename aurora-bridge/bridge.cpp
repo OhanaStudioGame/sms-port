@@ -5,6 +5,7 @@
 #include "sms_aurora_ui.h"
 #ifdef __ANDROID__
 #include "sms_aurora_audio.h"
+#include <atomic>
 #include <android/log.h>
 #include <dlfcn.h>
 #include <unistd.h>
@@ -708,10 +709,14 @@ void sab_end_frame(void) {
     if (s_ready) { sab_ui_overlay_draw();aurora_end_frame(); }
 }
 
+std::atomic<int> g_frames_shown{0};  // the app's frame counter (android_lifecycle.cpp)
 void sab_finish_frame(int present) {
     sab_gx_sync();
     if (!s_ready) return;
-    if (present) sab_ui_overlay_draw();
+    if (present) {
+        sab_ui_overlay_draw();
+        g_frames_shown.fetch_add(1, std::memory_order_relaxed);
+    }
     aurora::finish_recording_frame(present!=0);
 }
 void sab_present_after(uint32_t microseconds) { sab_gx_sync(); aurora_sms_present_after(microseconds); }

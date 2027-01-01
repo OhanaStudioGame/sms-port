@@ -72,6 +72,8 @@ cp "$stage"/lib/arm64-v8a/libsms_aurora.so "$root/build/symbols/"
 "$bin/aarch64-linux-android28-clang++" -std=c++17 -O2 -Wall -fvisibility=hidden -shared -static-libstdc++ -Wl,-z,max-page-size=16384 \
   -o "$stage/lib/arm64-v8a/libohana.so" "$root/tools/mobile/ohana/hooks.cpp" -llog
 "$bin/llvm-strip" "$stage/lib/arm64-v8a/libtexpack.so" "$stage/lib/arm64-v8a/libohana.so"
+for library in "$stage"/lib/arm64-v8a/*.so; do "$bin/llvm-nm" -D --defined-only "$library"; done | awk '{print $NF}' | sed 's/@.*//' | sort -u > "$game/provided.txt"
+python3 "$root/tools/mobile/check-natives.py" "$game/provided.txt" "$root"/tools/mobile/android/org/smsunified/mobile/*.java
 maven=https://repo1.maven.org/maven2
 curl -fsSL --retry 5 -o "$deps/compress.jar" "$maven/org/apache/commons/commons-compress/1.21/commons-compress-1.21.jar"
 curl -fsSL --retry 5 -o "$deps/xz.jar" "$maven/org/tukaani/xz/1.9/xz-1.9.jar"
