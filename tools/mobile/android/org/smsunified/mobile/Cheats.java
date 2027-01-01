@@ -17,14 +17,14 @@ import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 
 final class Cheats {
-    private static final String[] NAMES = {"Eau infinie", "Vie infinie", "Vies infinies", "Super saut"};
-    private static final String[] SWITCH = {"Non", "Oui"}, JUMPS = {"Non", "Haut (x2)", "Très haut (x4)"};
-    private static final int JUMP = 3;
-    private static final float[] BOOSTS = {1, 1.42f, 2};
+    private static final String[] NAMES = {"Eau infinie", "Vie infinie", "Vies infinies", "Super saut", "Mario rapide", "Tout débloquer"};
+    private static final String[] SWITCH = {"Non", "Oui"}, JUMPS = {"Non", "Haut (x2)", "Très haut (x4)"}, SPEEDS = {"Non", "Rapide", "Très rapide"};
+    private static final int JUMP = 3, SPEED = 4, UNLOCK = 5;
+    private static final float[] BOOSTS = {1, 1.42f, 2}, RUNS = {1, 1.4f, 1.8f};
 
-    private static native boolean nativeSet(int cheats, float jump);
+    private static native boolean nativeSet(int cheats, float jump, float speed);
 
-    private static String[] choices(int cheat) { return cheat == JUMP ? JUMPS : SWITCH; }
+    private static String[] choices(int cheat) { return cheat == JUMP ? JUMPS : cheat == SPEED ? SPEEDS : SWITCH; }
     private static AtomicFile file(Context context) { return new AtomicFile(new File(context.getFilesDir(), "cheats.txt")); }
 
     private static int[] read(Context context) {
@@ -66,10 +66,11 @@ final class Cheats {
         int[] values = read(context);
         int flags = 0;
         for (int i = 0; i < JUMP; ++i) flags |= values[i] << i;
+        if (values[UNLOCK] != 0) flags |= 8;
         try {
             System.loadLibrary("ohana");
-            boolean ready = nativeSet(flags, BOOSTS[values[JUMP]]);
-            Log.i("SunshineCheats", ready ? "Cheats " + flags + ", jump " + values[JUMP] : "Game hooks not found");
+            boolean ready = nativeSet(flags, BOOSTS[values[JUMP]], RUNS[values[SPEED]]);
+            Log.i("SunshineCheats", ready ? "Cheats " + flags + ", jump " + values[JUMP] + ", speed " + values[SPEED] : "Game hooks not found");
         } catch (UnsatisfiedLinkError error) { Log.e("SunshineCheats", "Cheats unavailable", error); }
     }
 

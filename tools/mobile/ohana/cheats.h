@@ -3,7 +3,7 @@
 
 namespace ohana {
 
-enum Cheat { Water = 1, Health = 2, Lives = 4 };
+enum Cheat { Water = 1, Health = 2, Lives = 4, Unlock = 8 };
 
 inline void refill(void* mario, int cheats) {
     if (cheats & Health) {
@@ -39,5 +39,30 @@ inline void jump(void* mario, uint32_t status, float boost) {
     const float speed = load<float>(mario, 0xcc);
     if (boost > 1 && speed > 0 && boosted(status)) store(mario, 0xcc, speed * boost);
 }
+
+inline bool unlocked(uint32_t flag) {
+    return (flag >= 0x10366 && flag <= 0x10377) || (flag >= 0x10384 && flag <= 0x10387) || flag == 0x1038f;
+}
+
+struct Sprint {
+    static constexpr size_t Fields[] = {0x18f0, 0x1940, 0x6c0, 0xb0};
+    float saved[4];
+    bool active = false;
+
+    void begin(void* mario, float factor) {
+        active = factor > 1;
+        if (!active) return;
+        for (int i = 0; i < 4; ++i) {
+            saved[i] = load<float>(mario, Fields[i]);
+            store(mario, Fields[i], saved[i] * factor);
+        }
+    }
+
+    void end(void* mario) {
+        if (!active) return;
+        for (int i = 0; i < 4; ++i) store(mario, Fields[i], saved[i]);
+        active = false;
+    }
+};
 
 } // namespace ohana

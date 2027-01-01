@@ -16,7 +16,9 @@ public class GameActivity extends AuroraActivity {
     private TouchControls controls;
     private Gyro gyro;
     private Button menuButton;
-    private View cheatsButton;
+    private View tools;
+    private final Vibration vibration = new Vibration();
+    private PhotoMode photo;
     private static native boolean nativeMenuVisible();
     private final android.os.Handler menuHandler = new android.os.Handler(android.os.Looper.getMainLooper());
     private boolean menuWasVisible;
@@ -29,9 +31,16 @@ public class GameActivity extends AuroraActivity {
                     if (!menuWasVisible) controls.releaseInputs();
                     controls.setVisibility(View.INVISIBLE);
                 }
-                if (!visible && menuWasVisible) controls.reloadPreferences();
+                if (!visible && menuWasVisible) {
+                    controls.reloadPreferences();
+                    vibration.start(GameActivity.this);
+                }
+                if (photo != null) {
+                    controls.setVisibility(View.INVISIBLE);
+                    menuButton.setVisibility(View.INVISIBLE);
+                }
             }
-            if (cheatsButton != null) cheatsButton.setVisibility(visible ? View.VISIBLE : View.GONE);
+            if (tools != null) tools.setVisibility(visible ? View.VISIBLE : View.GONE);
             menuWasVisible = visible;
             menuHandler.postDelayed(this, 80);
         }
@@ -49,11 +58,27 @@ public class GameActivity extends AuroraActivity {
             FrameLayout.LayoutParams.WRAP_CONTENT, FrameLayout.LayoutParams.WRAP_CONTENT, Gravity.TOP | Gravity.CENTER_HORIZONTAL);
         position.leftMargin = 0;
         menu.setOnClickListener(v -> openMobileMenu()); addContentView(menu, position);
-        cheatsButton = new Look(this).button("Triches", 15, Look.SUN, Look.CARD, view -> Cheats.show(this, () -> Cheats.apply(this)));
-        cheatsButton.setVisibility(View.GONE);
-        addContentView(cheatsButton, new FrameLayout.LayoutParams(
+        Look look = new Look(this);
+        android.widget.LinearLayout row = new android.widget.LinearLayout(this);
+        row.addView(look.button("Triches", 15, Look.SUN, Look.CARD, view -> Cheats.show(this, () -> Cheats.apply(this))));
+        row.addView(look.button("Niveaux", 15, Look.SUN, Look.CARD, view -> Levels.show(this, this::leaveMenu)));
+        row.addView(look.button("Photo", 15, Look.SUN, Look.CARD, view -> startPhoto()));
+        tools = row;
+        tools.setVisibility(View.GONE);
+        addContentView(tools, new FrameLayout.LayoutParams(
             FrameLayout.LayoutParams.WRAP_CONTENT, FrameLayout.LayoutParams.WRAP_CONTENT, Gravity.TOP | Gravity.CENTER_HORIZONTAL));
         menuHandler.post(menuPoll);
+    }
+    private void leaveMenu() { if (nativeMenuVisible()) openMobileMenu(); }
+    private void startPhoto() {
+        if (photo != null) return;
+        leaveMenu();
+        try {
+            photo = new PhotoMode(this, mSurface, () -> {
+                photo = null;
+                if (controls != null) controls.reloadPreferences();
+            });
+        } catch (UnsatisfiedLinkError error) { android.util.Log.e("SunshinePhoto", "Unavailable", error); }
     }
     private void openMobileMenu() {
         if (controls != null) controls.releaseInputs();
@@ -61,7 +86,10 @@ public class GameActivity extends AuroraActivity {
         org.libsdl.app.SDLActivity.onNativeKeyDown(KeyEvent.KEYCODE_F1);
         org.libsdl.app.SDLActivity.onNativeKeyUp(KeyEvent.KEYCODE_F1);
     }
-    @Override public void onBackPressed() { openMobileMenu(); }
+    @Override public void onBackPressed() {
+        if (photo != null) photo.close();
+        else openMobileMenu();
+    }
     @Override protected void onNewIntent(Intent intent) {
         super.onNewIntent(intent);
         if (intent.getBooleanExtra("quit_game", false)) finish();
@@ -71,7 +99,10 @@ public class GameActivity extends AuroraActivity {
         super.onResume();
         if (controls != null) controls.reloadPreferences();
         if (gyro != null) gyro.start();
-        if (controls != null) Cheats.apply(this);
+        if (controls != null) {
+            Cheats.apply(this);
+            vibration.start(this);
+        }
     }
     @Override public void onWindowFocusChanged(boolean focused) {
         super.onWindowFocusChanged(focused);
@@ -79,16 +110,19 @@ public class GameActivity extends AuroraActivity {
             View.SYSTEM_UI_FLAG_FULLSCREEN | View.SYSTEM_UI_FLAG_HIDE_NAVIGATION | View.SYSTEM_UI_FLAG_IMMERSIVE_STICKY);
     }
     @Override public boolean dispatchKeyEvent(KeyEvent event) {
+        if (photo != null && photo.key(event)) return true;
         if (nativeMenuVisible()) return super.dispatchKeyEvent(event);
         return controls != null && controls.handleKeyEvent(event) || super.dispatchKeyEvent(event);
     }
     @Override public boolean dispatchGenericMotionEvent(MotionEvent event) {
+        if (photo != null && photo.motion(event)) return true;
         if (nativeMenuVisible()) return super.dispatchGenericMotionEvent(event);
         return controls != null && controls.handleGenericMotionEvent(event) || super.dispatchGenericMotionEvent(event);
     }
     @Override protected void onPause() {
         if (controls != null) controls.releaseInputs();
         if (gyro != null) gyro.stop();
+        vibration.stop();
         super.onPause();
     }
     @Override protected String[] getLibraries() {

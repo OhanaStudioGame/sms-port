@@ -80,7 +80,7 @@ headers, count = struct.unpack_from('<Q', data, 32)[0], struct.unpack_from('<H',
 for header in (headers + 56 * index for index in range(count)):
     kind, _, _, start, _, _, size, _ = struct.unpack_from('<IIQQQQQQ', data, header)
     if kind == 1 and start + size == BSS_END:
-        struct.pack_into('<Q', data, header + 40, SLOTS + 0x40 - start)
+        struct.pack_into('<Q', data, header + 40, SLOTS + 0x100 - start)
         break
 else:
     sys.exit('game variables not found')
@@ -142,6 +142,73 @@ slot(5)
 emit(skip_empty(3), 0x2A0203E0, CALL, 0x2A0003E2, *RESTORE)
 emit(branch(at, LOWER_FLAG))
 assert at <= CAVE_END
+
+SECOND, SECOND_END = 0x157254, 0x157594
+expect(SECOND, 0xA9BC7BFD)
+put(SECOND, 0x52800000)
+put(SECOND + 4, 0xD65F03C0)
+at = SECOND + 8
+JUMP_TO, RETURN, ONE = 0xD61F0200, 0xD65F03C0, 0x52800020
+
+expect(0x3D5D90, link(0x3D5D90, SECOND))
+put(0x3D5D90, link(0x3D5D90, at))
+slot(6)
+emit(skip_empty(2), 0xAA1303E0, JUMP_TO, 0x52800000, RETURN)
+
+expect(0x3D60B0, 0x3942C268)
+put(0x3D60B0, link(0x3D60B0, at))
+emit(0xA9BF7BFD, 0x3942C260)
+slot(7)
+emit(skip_empty(1), CALL, 0x2A0003E8, 0xA8C17BFD, RETURN)
+
+READ_FLAG = 0x3D06AC
+expect(READ_FLAG, 0x53107C2A)
+put(READ_FLAG, branch(READ_FLAG, at))
+emit(*SAVE)
+slot(8)
+emit(skip_empty(6), 0x2A0103E0, 0xAA1E03E1, CALL, 0x3100041F, 0x54000040, 0x14000005, *RESTORE, 0x53107C2A)
+emit(branch(at, READ_FLAG + 4))
+emit(0xA8C27BFD, RETURN)
+
+SHINE_TAKEN = 0x3D0DEC
+for site in (0x2DFC40, 0x2DFCA4, 0x327300):
+    expect(site, link(site, SHINE_TAKEN))
+    put(site, link(site, at))
+slot(9)
+emit(skip_empty(2), ONE, RETURN)
+emit(branch(at, SHINE_TAKEN))
+
+RUN = 0x39A99C
+for site in (0x39B358, 0x39B6E8, 0x39BB1C):
+    expect(site, link(site, RUN))
+    put(site, link(site, at))
+emit(0xA9BE7BFD, 0xF9000BE0)
+slot(10)
+emit(skip_empty(2), 0x52800021, CALL, 0xF9400BE0)
+emit(link(at, RUN))
+slot(10)
+emit(skip_empty(3), 0xF9400BE0, 0x52800001, CALL, 0xA8C27BFD, RETURN)
+
+expect(0x154198, RETURN)
+put(0x154198, branch(0x154198, at))
+slot(11)
+emit(skip_empty(1), JUMP_TO, RETURN)
+
+CAMERA = 0x1DEAE0
+expect(CAMERA, 0xA9BA7BFD)
+put(CAMERA, branch(CAMERA, at))
+emit(0xA9BD7BFD, 0xA90107E0, 0xF90013E2)
+slot(12)
+emit(skip_empty(1), CALL, 0xA94107E0, 0xF94013E2, 0xA8C37BFD, 0xA9BA7BFD)
+emit(branch(at, CAMERA + 4))
+
+for site, original, result in ((0x2C967C, 0xD10683FF, ()), (0x315F7C, 0xD100C3FF, (ONE,))):
+    expect(site, original)
+    put(site, branch(site, at))
+    slot(13)
+    emit(skip_empty(1 + len(result)), *result, RETURN, original)
+    emit(branch(at, site + 4))
+assert at <= SECOND_END
 
 open(path, 'wb').write(data)
 print('game library patched')
