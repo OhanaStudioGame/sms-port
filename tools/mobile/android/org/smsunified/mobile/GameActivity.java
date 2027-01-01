@@ -14,6 +14,7 @@ import android.widget.FrameLayout;
 /** A game session owns its process; a subsequent start has a fresh console OS. */
 public class GameActivity extends AuroraActivity {
     private TouchControls controls;
+    private Gyro gyro;
     private Button menuButton;
     private static native boolean nativeMenuVisible();
     private final android.os.Handler menuHandler = new android.os.Handler(android.os.Looper.getMainLooper());
@@ -40,6 +41,7 @@ public class GameActivity extends AuroraActivity {
         } catch (android.system.ErrnoException error) { android.util.Log.e("SunshineAurora", "Backend selection failed", error); }
         super.onCreate(state);
         controls = TouchControls.install(this, this::openMobileMenu);
+        gyro = new Gyro(this);
         Button menu = new Button(this); menuButton = menu; menu.setText("\u2261"); menu.setTextSize(20); menu.setAlpha(.6f);
         FrameLayout.LayoutParams position = new FrameLayout.LayoutParams(
             FrameLayout.LayoutParams.WRAP_CONTENT, FrameLayout.LayoutParams.WRAP_CONTENT, Gravity.TOP | Gravity.CENTER_HORIZONTAL);
@@ -62,6 +64,7 @@ public class GameActivity extends AuroraActivity {
     @Override protected void onResume() {
         super.onResume();
         if (controls != null) controls.reloadPreferences();
+        if (gyro != null) gyro.start();
     }
     @Override public void onWindowFocusChanged(boolean focused) {
         super.onWindowFocusChanged(focused);
@@ -78,6 +81,7 @@ public class GameActivity extends AuroraActivity {
     }
     @Override protected void onPause() {
         if (controls != null) controls.releaseInputs();
+        if (gyro != null) gyro.stop();
         super.onPause();
     }
     @Override protected String[] getLibraries() {

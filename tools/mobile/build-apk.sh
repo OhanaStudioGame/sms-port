@@ -69,7 +69,9 @@ cp "$stage"/lib/arm64-v8a/libsms_aurora.so "$root/build/symbols/"
 "$bin/llvm-strip" --strip-debug "$stage"/lib/arm64-v8a/*.so
 "$bin/aarch64-linux-android28-clang++" -std=c++17 -O3 -w -fvisibility=hidden -shared -static-libstdc++ -Wl,-z,max-page-size=16384 \
   -o "$stage/lib/arm64-v8a/libtexpack.so" "$root"/tools/mobile/texpack/{jni,shrink,bc7enc}.cpp
-"$bin/llvm-strip" "$stage/lib/arm64-v8a/libtexpack.so"
+"$bin/aarch64-linux-android28-clang++" -std=c++17 -O2 -Wall -fvisibility=hidden -shared -static-libstdc++ -Wl,-z,max-page-size=16384 \
+  -o "$stage/lib/arm64-v8a/libohana.so" "$root/tools/mobile/ohana/hooks.cpp" -llog
+"$bin/llvm-strip" "$stage/lib/arm64-v8a/libtexpack.so" "$stage/lib/arm64-v8a/libohana.so"
 maven=https://repo1.maven.org/maven2
 curl -fsSL --retry 5 -o "$deps/compress.jar" "$maven/org/apache/commons/commons-compress/1.21/commons-compress-1.21.jar"
 curl -fsSL --retry 5 -o "$deps/xz.jar" "$maven/org/tukaani/xz/1.9/xz-1.9.jar"

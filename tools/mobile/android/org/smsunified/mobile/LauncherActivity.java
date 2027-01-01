@@ -280,7 +280,11 @@ public class LauncherActivity extends Activity {
             else new AlertDialog.Builder(this).setMessage("Choisis d'abord ton disque PAL.").setPositiveButton("Fermer", null).show();
         });
         Tile log = new Tile("Journal", () -> "Voir, copier ou partager", this::showLog);
-        Tile[][] pairs = {{textures, picture}, {keep, bring}, {controller, editor}, {touch, format}, {engine, rate},
+        boolean sensor = Gyro.present(this);
+        Tile gyro = new Tile("Viser avec le gyroscope", () -> sensor ? Gyro.SPEEDS[Gyro.speed(this)] : "Absent sur ce téléphone",
+            () -> { if (sensor) Gyro.nextSpeed(this); });
+        Tile flip = new Tile("Gyroscope haut / bas", () -> Gyro.inverted(this) ? "Inversé" : "Normal", () -> Gyro.flip(this));
+        Tile[][] pairs = {{textures, picture}, {gyro, flip}, {keep, bring}, {controller, editor}, {touch, format}, {engine, rate},
             {counters, smooth}, {horizontal, vertical}, {background, restore}, {menu, log}};
         for (Tile[] pair : pairs) {
             if (!wide) {

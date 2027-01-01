@@ -61,5 +61,45 @@ put(0x400EDC, 0x94000000 | (call + 1) & 0x3FFFFFF)
 put(0x400EE0, movz(0, FALLBACK))
 put(0x400EE4, 0x14000000 | (0x400E8C - 0x400EE4 >> 2) & 0x3FFFFFF)
 
+CAVE = 0x156DE4
+CAVE_END = 0x156FE0
+SLOTS = 0x5CDF00
+BSS_END = 0x5CDE88
+
+
+def branch(source, target):
+    return 0x14000000 | (target - source >> 2) & 0x3FFFFFF
+
+
+def page_address(register, at, target):
+    pages = (target >> 12) - (at >> 12)
+    return 0x90000000 | (pages & 3) << 29 | (pages >> 2 & 0x7FFFF) << 5 | register
+
+
+headers, count = struct.unpack_from('<Q', data, 32)[0], struct.unpack_from('<H', data, 56)[0]
+for header in (headers + 56 * index for index in range(count)):
+    kind, _, _, start, _, _, size, _ = struct.unpack_from('<IIQQQQQQ', data, header)
+    if kind == 1 and start + size == BSS_END:
+        struct.pack_into('<Q', data, header + 40, SLOTS + 0x40 - start)
+        break
+else:
+    sys.exit('game variables not found')
+
+expect(CAVE, 0xA9BC7BFD)
+put(CAVE, 0x52800000)
+put(CAVE + 4, 0xD65F03C0)
+at = CAVE + 8
+for index, (site, original) in enumerate(((0x3A6E24, 0xD100C3FF), (0x1DAFD0, 0x6DBC23E9))):
+    expect(site, original)
+    slot = SLOTS + 8 * index
+    put(site, branch(site, at))
+    for value in (0xA9BE7BFD, 0xA90107E0, page_address(16, at + 8, slot), 0xF9400210 | (slot & 0xFFF) >> 3 << 10,
+                  0xB4000050, 0xD63F0200, 0xA94107E0, 0xA8C27BFD, original):
+        put(at, value)
+        at += 4
+    put(at, branch(at, site + 4))
+    at += 4
+assert at <= CAVE_END
+
 open(path, 'wb').write(data)
 print('game library patched')
