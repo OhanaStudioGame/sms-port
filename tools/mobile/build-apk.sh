@@ -82,13 +82,13 @@ javac -source 8 -target 8 -encoding UTF-8 -Xlint:-options -classpath "$deps/comp
   "$bridge"/_deps/sdl-src/android-project/app/src/main/java/org/libsdl/app/*.java $(find "$root/tools/mobile/android" -name '*.java')
 "$tools/d8" --min-api 28 --lib "$platform" --output "$stage" $(find "$stage/classes" -name '*.class') "$deps/compress.jar" "$deps/xz.jar"
 sed -e 's/package="org.smsunified.aurora"/package="fr.ohana.soleil"/' -e "s/android:versionCode=\"[0-9]*\"/android:versionCode=\"$number\"/" \
-  -e "s/android:versionName=\"[^\"]*\"/android:versionName=\"1.$number\"/" -e '/android.hardware.vulkan.level/d' -e 's/android:label="Sunshine Aurora"/android:label="Ohana Soleil"/' \
+  -e "s/android:versionName=\"[^\"]*\"/android:versionName=\"1.$number\"/" -e '/android.hardware.vulkan.level/d' -e 's/android:label="Sunshine Aurora"/android:label="Ohana Sunshine"/' \
   "$root/tools/mobile/game-app/AndroidManifest.xml" > "$stage/AndroidManifest.xml"
 "$tools/aapt2" compile --dir "$root/tools/mobile/res" -o "$stage/res.zip"
 "$tools/aapt2" link -o "$stage/base.apk" -I "$platform" --manifest "$stage/AndroidManifest.xml" -A "$stage/assets" "$stage/res.zip"
 (cd "$stage" && zip -q -r base.apk lib classes.dex)
 "$tools/zipalign" -f -P 16 4 "$stage/base.apk" "$stage/aligned.apk"
-"$tools/apksigner" sign --ks "$root/tools/mobile/debug.keystore" --ks-pass pass:android --out "$root/build/ohana-soleil.apk" "$stage/aligned.apk"
-"$tools/apksigner" verify "$root/build/ohana-soleil.apk"
-"$tools/aapt2" dump badging "$root/build/ohana-soleil.apk" | head -5
-ls -la "$root/build/ohana-soleil.apk"
+"$tools/apksigner" sign --ks "$root/tools/mobile/debug.keystore" --ks-pass pass:android --out "$root/build/ohana-sunshine.apk" "$stage/aligned.apk"
+"$tools/apksigner" verify "$root/build/ohana-sunshine.apk"
+"$tools/aapt2" dump badging "$root/build/ohana-sunshine.apk" | head -5
+ls -la "$root/build/ohana-sunshine.apk"

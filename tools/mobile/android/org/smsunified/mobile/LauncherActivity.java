@@ -143,7 +143,7 @@ public class LauncherActivity extends Activity {
             ImageView logo = new ImageView(this);
             logo.setImageResource(look.drawable("launcher_logo"));
             logo.setAdjustViewBounds(true);
-            logo.setContentDescription("Ohana Soleil");
+            logo.setContentDescription("Ohana Sunshine");
             if (wide) {
                 page.setGravity(Gravity.CENTER_VERTICAL);
                 LinearLayout.LayoutParams left = new LinearLayout.LayoutParams(0, -2, 1);

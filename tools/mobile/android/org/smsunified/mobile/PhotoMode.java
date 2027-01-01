@@ -219,7 +219,7 @@ final class PhotoMode {
         ContentValues values = new ContentValues();
         values.put(MediaStore.MediaColumns.DISPLAY_NAME, name);
         values.put(MediaStore.MediaColumns.MIME_TYPE, "image/png");
-        values.put(MediaStore.MediaColumns.RELATIVE_PATH, "Pictures/Ohana Soleil");
+        values.put(MediaStore.MediaColumns.RELATIVE_PATH, "Pictures/Ohana Sunshine");
         Uri uri = activity.getContentResolver().insert(MediaStore.Images.Media.EXTERNAL_CONTENT_URI, values);
         if (uri == null) throw new IOException("insert");
         try (OutputStream output = activity.getContentResolver().openOutputStream(uri)) {
