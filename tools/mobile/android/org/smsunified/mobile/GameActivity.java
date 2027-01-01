@@ -16,6 +16,7 @@ public class GameActivity extends AuroraActivity {
     private TouchControls controls;
     private Gyro gyro;
     private Button menuButton;
+    private View cheatsButton;
     private static native boolean nativeMenuVisible();
     private final android.os.Handler menuHandler = new android.os.Handler(android.os.Looper.getMainLooper());
     private boolean menuWasVisible;
@@ -30,6 +31,7 @@ public class GameActivity extends AuroraActivity {
                 }
                 if (!visible && menuWasVisible) controls.reloadPreferences();
             }
+            if (cheatsButton != null) cheatsButton.setVisibility(visible ? View.VISIBLE : View.GONE);
             menuWasVisible = visible;
             menuHandler.postDelayed(this, 80);
         }
@@ -47,6 +49,10 @@ public class GameActivity extends AuroraActivity {
             FrameLayout.LayoutParams.WRAP_CONTENT, FrameLayout.LayoutParams.WRAP_CONTENT, Gravity.TOP | Gravity.CENTER_HORIZONTAL);
         position.leftMargin = 0;
         menu.setOnClickListener(v -> openMobileMenu()); addContentView(menu, position);
+        cheatsButton = new Look(this).button("Triches", 15, Look.SUN, Look.CARD, view -> Cheats.show(this, () -> Cheats.apply(this)));
+        cheatsButton.setVisibility(View.GONE);
+        addContentView(cheatsButton, new FrameLayout.LayoutParams(
+            FrameLayout.LayoutParams.WRAP_CONTENT, FrameLayout.LayoutParams.WRAP_CONTENT, Gravity.TOP | Gravity.CENTER_HORIZONTAL));
         menuHandler.post(menuPoll);
     }
     private void openMobileMenu() {
@@ -65,6 +71,7 @@ public class GameActivity extends AuroraActivity {
         super.onResume();
         if (controls != null) controls.reloadPreferences();
         if (gyro != null) gyro.start();
+        if (controls != null) Cheats.apply(this);
     }
     @Override public void onWindowFocusChanged(boolean focused) {
         super.onWindowFocusChanged(focused);

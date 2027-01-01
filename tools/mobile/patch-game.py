@@ -89,16 +89,58 @@ expect(CAVE, 0xA9BC7BFD)
 put(CAVE, 0x52800000)
 put(CAVE + 4, 0xD65F03C0)
 at = CAVE + 8
-for index, (site, original) in enumerate(((0x3A6E24, 0xD100C3FF), (0x1DAFD0, 0x6DBC23E9))):
-    expect(site, original)
-    slot = SLOTS + 8 * index
-    put(site, branch(site, at))
-    for value in (0xA9BE7BFD, 0xA90107E0, page_address(16, at + 8, slot), 0xF9400210 | (slot & 0xFFF) >> 3 << 10,
-                  0xB4000050, 0xD63F0200, 0xA94107E0, 0xA8C27BFD, original):
+
+
+def emit(*values):
+    global at
+    for value in values:
         put(at, value)
         at += 4
-    put(at, branch(at, site + 4))
-    at += 4
+
+
+def skip_empty(words):
+    return 0xB4000010 | words + 1 << 5
+
+
+def slot(index):
+    address = SLOTS + 8 * index
+    emit(page_address(16, at, address), 0xF9400210 | (address & 0xFFF) >> 3 << 10)
+
+
+def link(source, target):
+    return branch(source, target) | 0x80000000
+
+
+SAVE = 0xA9BE7BFD, 0xA90107E0
+RESTORE = 0xA94107E0, 0xA8C27BFD
+CALL = 0xD63F0200
+
+for index, site, original, store in ((0, 0x3A6E24, 0xD100C3FF, ()), (1, 0x1DAFD0, 0x6DBC23E9, ()),
+                                     (2, 0x39439C, 0xD10203FF, ()), (3, 0x37CCBC, 0xA9BE7BFD, (0xB9001BE0,))):
+    expect(site, original)
+    put(site, branch(site, at))
+    emit(*SAVE)
+    slot(index)
+    emit(skip_empty(1 + len(store)), CALL, *store, *RESTORE, original)
+    emit(branch(at, site + 4))
+
+JUMPING = 0x38EF3C
+for site in (0x37D18C, 0x38E330):
+    expect(site, link(site, JUMPING))
+    put(site, link(site, at))
+emit(0xA9BE7BFD, 0xF9000BE0)
+emit(link(at, JUMPING))
+emit(0xF9000FE0)
+slot(4)
+emit(skip_empty(3), 0x2A0003E1, 0xF9400BE0, CALL, 0xF9400FE0, 0xA8C27BFD, 0xD65F03C0)
+
+LOWER_FLAG, LIFE_LOST = 0x3D0CF0, 0x3D86D4
+expect(LIFE_LOST, link(LIFE_LOST, LOWER_FLAG))
+put(LIFE_LOST, link(LIFE_LOST, at))
+emit(*SAVE)
+slot(5)
+emit(skip_empty(3), 0x2A0203E0, CALL, 0x2A0003E2, *RESTORE)
+emit(branch(at, LOWER_FLAG))
 assert at <= CAVE_END
 
 open(path, 'wb').write(data)
